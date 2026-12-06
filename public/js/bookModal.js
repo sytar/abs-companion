@@ -11,6 +11,49 @@ import { createStarPicker, formatRatingNumber } from './stars.js';
 import { createQuickOpenButton } from './externalLinks.js';
 import { playBook, getPlayerState, stopPlayer } from './player.js';
 
+const ALLOWED_DESC_TAGS = new Set([
+  'P', 'BR', 'B', 'STRONG', 'I', 'EM', 'U', 'UL', 'OL', 'LI', 'BLOCKQUOTE', 'SPAN'
+]);
+
+function sanitizeDescriptionHtml(raw) {
+  const str = String(raw || '').trim();
+  if (!str) return '';
+
+  // Plain text without HTML tags: preserve paragraph breaks cleanly
+  if (!/<[a-z][\s\S]*>/i.test(str)) {
+    return str
+      .split(/\r?\n\s*\r?\n/)
+      .map((para) => `<p>${escapeHtml(para).replace(/\r?\n/g, '<br>')}</p>`)
+      .join('');
+  }
+
+  const doc = new DOMParser().parseFromString(str, 'text/html');
+  function walk(node) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      return escapeHtml(node.textContent || '');
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) {
+      return '';
+    }
+    const tag = node.tagName.toUpperCase();
+    if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'IFRAME' || tag === 'OBJECT') {
+      return '';
+    }
+    const inner = Array.from(node.childNodes).map(walk).join('');
+    if (tag === 'BR') return '<br>';
+    if (ALLOWED_DESC_TAGS.has(tag)) {
+      const lower = tag.toLowerCase();
+      return `<${lower}>${inner}</${lower}>`;
+    }
+    if (tag === 'DIV') {
+      return inner ? `<p>${inner}</p>` : '';
+    }
+    return inner;
+  }
+
+  return Array.from(doc.body.childNodes).map(walk).join('');
+}
+
 export function openBookModal({ itemId, absPublicUrl = '', externalLinks = {}, onUpdated }) {
   const backdrop = document.getElementById('modal-root');
   if (!backdrop) return;
@@ -111,7 +154,7 @@ export function openBookModal({ itemId, absPublicUrl = '', externalLinks = {}, o
             &bull; ABS Progress: <strong>${progressText}</strong>
           </div>
           ${(genresHtml || tagsHtml) ? `<div class="tag-list">${genresHtml}${tagsHtml}</div>` : ''}
-          ${item.description ? `<div class="description-box">${escapeHtml(item.description)}</div>` : ''}
+          ${item.description ? `<div class="description-box">${sanitizeDescriptionHtml(item.description)}</div>` : ''}
 
           <div class="modal-actions" id="modal-hero-actions">
             <button type="button" id="modal-play-btn" class="btn btn-primary">
@@ -120,13 +163,6 @@ export function openBookModal({ itemId, absPublicUrl = '', externalLinks = {}, o
             <button type="button" id="modal-toggle-finished" class="btn ${isFinished ? 'btn-green' : ''}">
               ${isFinished ? '✓ Finished in ABS (Mark Unfinished)' : '✓ Mark Finished in ABS'}
             </button>
-            ${
-              isFinished || isInProgress || Number(progress?.currentTime || 0) > 0
-                ? `<button type="button" id="modal-reset-progress" class="btn btn-danger" title="Clear playback progress and remove from In Progress">
-                    ↺ Reset Progress
-                  </button>`
-                : ''
-            }
           </div>
         </div>
       </div>
@@ -156,7 +192,16 @@ export function openBookModal({ itemId, absPublicUrl = '', externalLinks = {}, o
       <div class="modal-section">
         <h3>
           <span>My Listen History (${myListens.length})</span>
-          <span class="muted">${myListens.length > 1 ? `Includes ${myListens.length - 1} re-listen${myListens.length > 2 ? 's' : ''}` : 'Synced with ABS + manual re-listens'}</span>
+          <span style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <span class="muted">${myListens.length > 1 ? `Includes ${myListens.length - 1} re-listen${myListens.length > 2 ? 's' : ''}` : 'Synced with ABS + manual re-listens'}</span>
+            ${
+              isFinished || isInProgress || Number(progress?.currentTime || 0) > 0
+                ? `<button type="button" id="modal-reset-progress" class="btn btn-sm btn-danger" title="Clear playback progress and remove from In Progress">
+                    ↺ Reset Progress
+                  </button>`
+                : ''
+            }
+          </span>
         </h3>
         <div id="modal-listens-list">
           ${

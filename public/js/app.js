@@ -1157,13 +1157,25 @@ function paintLibraryContent() {
             <div class="card-star-slot"></div>
           </div>
           <div class="card-actions">
-            <button type="button" class="btn btn-sm quick-play-btn ${getPlayerState().active && getPlayerState().itemId === item.id ? 'btn-primary' : ''}" data-item-id="${escapeHtml(item.id)}" title="${getPlayerState().active && getPlayerState().itemId === item.id && getPlayerState().playing ? 'Pause playback' : 'Play audiobook'}" style="flex:0 0 auto; padding:5px 10px;">
-              ${getPlayerState().active && getPlayerState().itemId === item.id && getPlayerState().playing ? '❚❚' : '▶'}
-            </button>
-            <button type="button" class="btn btn-sm ${isFinished ? 'btn-green' : ''} quick-finish-btn">
-              ${isFinished ? '✓ Finished' : 'Mark Finished'}
-            </button>
-            <button type="button" class="btn btn-sm open-details-btn">Notes</button>
+            <button
+              type="button"
+              class="btn btn-sm card-icon-btn quick-play-btn ${getPlayerState().active && getPlayerState().itemId === item.id ? 'btn-primary' : ''}"
+              data-item-id="${escapeHtml(item.id)}"
+              title="${getPlayerState().active && getPlayerState().itemId === item.id && getPlayerState().playing ? 'Pause playback' : 'Play audiobook'}"
+              aria-label="${getPlayerState().active && getPlayerState().itemId === item.id && getPlayerState().playing ? 'Pause playback' : 'Play audiobook'}"
+            >${getPlayerState().active && getPlayerState().itemId === item.id && getPlayerState().playing ? '❚❚' : '▶'}</button>
+            <button
+              type="button"
+              class="btn btn-sm card-icon-btn ${isFinished ? 'btn-green' : ''} quick-finish-btn"
+              title="${isFinished ? 'Finished in ABS (click to mark unfinished)' : 'Mark finished in ABS'}"
+              aria-label="${isFinished ? 'Finished in ABS' : 'Mark finished in ABS'}"
+            >✓</button>
+            <button
+              type="button"
+              class="btn btn-sm card-icon-btn open-details-btn"
+              title="Notes &amp; book details"
+              aria-label="Notes and book details"
+            >✎</button>
           </div>
         </div>
       </div>
@@ -1174,10 +1186,9 @@ function paintLibraryContent() {
       absPublicUrl: state.absPublicUrl,
       externalLinks: externalLinksPref,
       label: '↗',
-      className: 'btn btn-sm'
+      className: 'btn btn-sm card-icon-btn'
     });
     if (quickOpenBtn) {
-      quickOpenBtn.style.flex = '0 0 auto';
       card.querySelector('.card-actions').appendChild(quickOpenBtn);
     }
 

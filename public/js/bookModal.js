@@ -9,7 +9,7 @@ import {
 } from './api.js';
 import { createStarPicker, formatRatingNumber } from './stars.js';
 import { createQuickOpenButton } from './externalLinks.js';
-import { playBook, getPlayerState } from './player.js';
+import { playBook, getPlayerState, stopPlayer } from './player.js';
 
 export function openBookModal({ itemId, absPublicUrl = '', externalLinks = {}, onUpdated }) {
   const backdrop = document.getElementById('modal-root');
@@ -120,6 +120,13 @@ export function openBookModal({ itemId, absPublicUrl = '', externalLinks = {}, o
             <button type="button" id="modal-toggle-finished" class="btn ${isFinished ? 'btn-green' : ''}">
               ${isFinished ? '✓ Finished in ABS (Mark Unfinished)' : '✓ Mark Finished in ABS'}
             </button>
+            ${
+              isFinished || isInProgress || Number(progress?.currentTime || 0) > 0
+                ? `<button type="button" id="modal-reset-progress" class="btn btn-danger" title="Clear playback progress and remove from In Progress">
+                    ↺ Reset Progress
+                  </button>`
+                : ''
+            }
           </div>
         </div>
       </div>
@@ -240,6 +247,29 @@ export function openBookModal({ itemId, absPublicUrl = '', externalLinks = {}, o
       const btn = panel.querySelector('#modal-play-btn');
       if (btn) {
         btn.textContent = ps.active && ps.itemId === item.id && ps.playing ? '❚❚ Pause' : '▶ Listen Now';
+      }
+    });
+
+    panel.querySelector('#modal-reset-progress')?.addEventListener('click', async (ev) => {
+      const btn = ev.currentTarget;
+      btn.disabled = true;
+      btn.textContent = 'Resetting…';
+      try {
+        const ps = getPlayerState();
+        if (ps.active && ps.itemId === item.id) {
+          await stopPlayer();
+        }
+        await apiFetch(`/api/items/${encodeURIComponent(item.id)}/progress`, {
+          method: 'POST',
+          body: { isFinished: false, reset: true, logListen: false }
+        });
+        showToast('Progress cleared in Audiobookshelf', 'success');
+        if (onUpdated) onUpdated();
+        await loadDetails();
+      } catch (err) {
+        showToast(err.message, 'error');
+        btn.disabled = false;
+        btn.textContent = '↺ Reset Progress';
       }
     });
 

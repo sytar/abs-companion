@@ -725,8 +725,9 @@ export function createApp({
     requireAuth,
     asyncRoute(async (req, res) => {
       const { itemId } = req.params;
-      const { isFinished, finishedAt, logListen = true, notes = '' } = req.body || {};
-      const finishedFlag = Boolean(isFinished);
+      const { isFinished, finishedAt, logListen = true, notes = '', reset = false } = req.body || {};
+      const resetFlag = Boolean(reset);
+      const finishedFlag = resetFlag ? false : Boolean(isFinished);
       const cached = db.getBookCache(itemId);
       let duration = cached?.duration || 0;
 
@@ -747,6 +748,7 @@ export function createApp({
             progress: 1,
             currentTime: duration,
             duration,
+            hideFromContinueListening: false,
             finishedAt: finishedTs
           }
         : {
@@ -754,6 +756,7 @@ export function createApp({
             progress: 0,
             currentTime: 0,
             duration,
+            hideFromContinueListening: resetFlag,
             finishedAt: null
           };
 
@@ -781,7 +784,7 @@ export function createApp({
         progress: {
           isFinished: finishedFlag,
           isInProgress: false,
-          hideFromContinueListening: false,
+          hideFromContinueListening: resetFlag,
           progress: finishedFlag ? 1 : 0,
           currentTime: finishedFlag ? duration : 0,
           duration,

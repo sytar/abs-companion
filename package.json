@@ -1,0 +1,25 @@
+{
+  "name": "abs-companion",
+  "version": "1.0.0",
+  "description": "Multi-user listening tracker, half-star rating system, reviews, and stats companion for Audiobookshelf",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sytar/abs-companion.git"
+  },
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "demo": "node -e \"process.env.MOCK_ABS='true'; import('./src/server.js')\"",
+    "test": "node --test tests/api.test.js"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "dependencies": {
+    "cookie-parser": "^1.4.7",
+    "express": "^4.21.2"
+  }
+}

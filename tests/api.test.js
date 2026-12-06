@@ -1,0 +1,278 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createApp } from '../src/server.js';
+import { createDatabase } from '../src/db.js';
+import { createMockAbsClient } from '../src/mockAbsClient.js';
+import { computeNextTags } from '../src/tagSync.js';
+
+function createSessionClient(baseUrl) {
+  let cookieHeader = '';
+
+  return async function req(endpoint, { method = 'GET', body = null } = {}) {
+    const headers = { Accept: 'application/json' };
+    if (cookieHeader) headers.Cookie = cookieHeader;
+    if (body !== null) headers['Content-Type'] = 'application/json';
+
+    const res = await fetch(`${baseUrl}${endpoint}`, {
+      method,
+      headers,
+      body: body !== null ? JSON.stringify(body) : undefined
+    });
+
+    const setCookie = res.headers.get('set-cookie');
+    if (setCookie) {
+      const pair = setCookie.split(';')[0];
+      if (pair.endsWith('=')) cookieHeader = '';
+      else cookieHeader = pair;
+    }
+
+    const ct = res.headers.get('content-type') || '';
+    const data = ct.includes('application/json')
+      ? await res.json()
+      : Buffer.from(await res.arrayBuffer());
+
+    return { status: res.status, headers: res.headers, data };
+  };
+}
+
+test('computeNextTags preserves existing tags and swaps only rating tags', () => {
+  const r1 = computeNextTags({
+    existingTags: ['sci-fi', 'space', '3-stars'],
+    mode: 'simple',
+    username: 'Alice',
+    userRating: 4.5,
+    avgRating: 4.5
+  });
+  assert.equal(r1.changed, true);
+  assert.deepEqual(r1.tags, ['sci-fi', 'space', '4.5-stars']);
+
+  const r2 = computeNextTags({
+    existingTags: ['sci-fi', 'alice:4.5-stars', 'bob:3-stars'],
+    mode: 'per_user',
+    username: 'Alice',
+    userRating: 5,
+    avgRating: 4
+  });
+  assert.deepEqual(r2.tags, ['sci-fi', 'bob:3-stars', 'alice:5-stars']);
+
+  const r3 = computeNextTags({
+    existingTags: ['sci-fi', 'avg-4-stars'],
+    mode: 'average',
+    username: 'Alice',
+    userRating: 5,
+    avgRating: 4.25
+  });
+  assert.deepEqual(r3.tags, ['sci-fi', 'avg-4.5-stars']);
+});
+
+test('end-to-end multi-user companion API workflow', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'abs-companion-test-'));
+  const db = createDatabase(tmpDir);
+  const absClient = createMockAbsClient();
+  const { app } = createApp({
+    config: {
+      port: 0,
+      host: '127.0.0.1',
+      absUrl: 'http://mock-abs',
+      absPublicUrl: 'http://abs.local:13378',
+      dataDir: tmpDir,
+      cookieSecure: false,
+      sessionTtlDays: 7,
+      mockAbs: true,
+      appTitle: 'ABS Companion Test'
+    },
+    db,
+    absClient
+  });
+
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    const alice = createSessionClient(baseUrl);
+    const bob = createSessionClient(baseUrl);
+
+    // 1. Health & unauthenticated guard
+    const health = await alice('/api/health');
+    assert.equal(health.status, 200);
+    assert.equal(health.data.ok, true);
+
+    const unauth = await alice('/api/libraries');
+    assert.equal(unauth.status, 401);
+
+    // 2. Alice logs in with username/password; Bob logs in with ABS API token
+    const aliceLogin = await alice('/api/auth/login', {
+      method: 'POST',
+      body: { username: 'alice', password: 'password' }
+    });
+    assert.equal(aliceLogin.status, 200);
+    assert.equal(aliceLogin.data.user.username, 'alice');
+    assert.equal(aliceLogin.data.user.canUpdateAbs, true);
+
+    const bobLogin = await bob('/api/auth/login', {
+      method: 'POST',
+      body: { token: 'mock_token_bob' }
+    });
+    assert.equal(bobLogin.status, 200);
+    assert.equal(bobLogin.data.user.username, 'bob');
+    assert.equal(bobLogin.data.user.canUpdateAbs, false);
+
+    // 3. Libraries & merged items (should include ABS finished progress & auto-imported listen)
+    const libs = await alice('/api/libraries');
+    assert.equal(libs.status, 200);
+    assert.equal(libs.data.libraries.length, 2);
+
+    const itemsResp = await alice('/api/libraries/lib_books/items');
+    assert.equal(itemsResp.status, 200);
+    const hailMary = itemsResp.data.items.find((i) => i.id === 'li_hailmary');
+    assert.ok(hailMary);
+    assert.equal(hailMary.progress.isFinished, true);
+    assert.equal(hailMary.progress.isInProgress, false);
+    assert.equal(hailMary.myListens.listenCount, 1);
+
+    const dune = itemsResp.data.items.find((i) => i.id === 'li_dune');
+    assert.equal(dune.progress.isInProgress, true);
+
+    // Near-zero accidental tap (4s / 0.016%) should NOT count as In Progress
+    const piranesi = itemsResp.data.items.find((i) => i.id === 'li_piranesi');
+    assert.equal(piranesi.progress.isInProgress, false);
+
+    // Cover proxy
+    const coverResp = await alice('/api/abs/cover/li_hailmary');
+    assert.equal(coverResp.status, 200);
+    assert.match(coverResp.headers.get('content-type'), /svg/);
+
+    // 4. Half-star validation & multi-user ratings + private vs public notes
+    const badRating = await alice('/api/items/li_hailmary/rating', {
+      method: 'PUT',
+      body: { rating: 4.3 }
+    });
+    assert.equal(badRating.status, 400);
+
+    const aliceRate = await alice('/api/items/li_hailmary/rating', {
+      method: 'PUT',
+      body: { rating: 5, review: 'Ray Porter is incredible!', isPrivate: false }
+    });
+    assert.equal(aliceRate.status, 200);
+    assert.equal(aliceRate.data.myRating.rating, 5);
+
+    const bobRate = await bob('/api/items/li_hailmary/rating', {
+      method: 'PUT',
+      body: { rating: 4.5, review: 'My secret personal note', isPrivate: true }
+    });
+    assert.equal(bobRate.status, 200);
+    assert.equal(bobRate.data.household.avgRating, 4.75);
+    assert.equal(bobRate.data.household.ratingCount, 2);
+
+    // Alice views book details: sees Bob's 4.5 star rating, but NOT Bob's private note
+    const detailAlice = await alice('/api/items/li_hailmary');
+    assert.equal(detailAlice.status, 200);
+    const bobEntryFromAlice = detailAlice.data.householdRatings.find((r) => r.username === 'bob');
+    assert.equal(bobEntryFromAlice.rating, 4.5);
+    assert.equal(bobEntryFromAlice.review, '');
+    const aliceEntryFromAlice = detailAlice.data.householdRatings.find((r) => r.username === 'alice');
+    assert.equal(aliceEntryFromAlice.review, 'Ray Porter is incredible!');
+
+    // 5. Two-way finished sync to ABS
+    const markFin = await alice('/api/items/li_atomic/progress', {
+      method: 'POST',
+      body: { isFinished: true, logListen: true, notes: 'Great commute listen' }
+    });
+    assert.equal(markFin.status, 200);
+    assert.equal(markFin.data.progress.isFinished, true);
+    assert.equal(markFin.data.myListens.length, 1);
+
+    // Confirm ABS mock now reports li_atomic as finished
+    const detailAtomic = await alice('/api/items/li_atomic');
+    assert.equal(detailAtomic.data.progress.isFinished, true);
+
+    // Log a re-listen on li_hailmary
+    const relisten = await alice('/api/items/li_hailmary/listens', {
+      method: 'POST',
+      body: { finishedAt: Date.now() - 86400000 * 2, notes: 'Second listen on road trip' }
+    });
+    assert.equal(relisten.status, 201);
+    assert.equal(relisten.data.myListens.length, 2);
+
+    // 6. Stats & Activity feed
+    const statsMe = await alice('/api/stats?scope=me&year=all');
+    assert.equal(statsMe.status, 200);
+    assert.equal(statsMe.data.totals.uniqueBooksFinished, 2);
+    assert.equal(statsMe.data.totals.totalListens, 3);
+    assert.equal(statsMe.data.totals.relistens, 1);
+    assert.equal(statsMe.data.mostListened.length, 1);
+    assert.equal(statsMe.data.mostListened[0].itemId, 'li_hailmary');
+
+    const statsHousehold = await alice('/api/stats?scope=household&year=all');
+    assert.equal(statsHousehold.status, 200);
+    assert.equal(statsHousehold.data.members.length, 2);
+
+    const activity = await alice('/api/activity?scope=all');
+    assert.equal(activity.status, 200);
+    assert.ok(activity.data.events.length >= 4);
+
+    // 7. External Quick Open link preferences work for every user (including standard user bob)
+    const bobSettingsBefore = await bob('/api/settings');
+    assert.equal(bobSettingsBefore.status, 200);
+    assert.deepEqual(bobSettingsBefore.data.externalLinks, {
+      abs: true,
+      audible: true,
+      goodreads: true
+    });
+
+    const bobLinkUpdate = await bob('/api/settings', {
+      method: 'PATCH',
+      body: { externalLinks: { abs: true, audible: false, goodreads: true } }
+    });
+    assert.equal(bobLinkUpdate.status, 200);
+    assert.deepEqual(bobLinkUpdate.data.externalLinks, {
+      abs: true,
+      audible: false,
+      goodreads: true
+    });
+
+    // 8. Tag sync permissions & live ABS tag write-back
+    const bobTagTry = await bob('/api/settings', {
+      method: 'PATCH',
+      body: { tagSyncMode: 'simple' }
+    });
+    assert.equal(bobTagTry.status, 403);
+
+    const aliceTagSet = await alice('/api/settings', {
+      method: 'PATCH',
+      body: { tagSyncMode: 'per_user' }
+    });
+    assert.equal(aliceTagSet.status, 200);
+    assert.equal(aliceTagSet.data.tagSyncMode, 'per_user');
+
+    // Backfill Alice's existing rating to ABS tags
+    const backfill = await alice('/api/settings/sync-tags', { method: 'POST' });
+    assert.equal(backfill.status, 200);
+    assert.equal(backfill.data.updated, 1);
+
+    const hailMaryAfterTag = await alice('/api/items/li_hailmary');
+    assert.ok(hailMaryAfterTag.data.item.tags.includes('alice:5-stars'));
+    assert.ok(hailMaryAfterTag.data.item.tags.includes('sci-fi'));
+
+    // Updating rating replaces old rating tag cleanly
+    const reRate = await alice('/api/items/li_hailmary/rating', {
+      method: 'PUT',
+      body: { rating: 4.5 }
+    });
+    assert.equal(reRate.status, 200);
+    assert.equal(reRate.data.tagSync.appliedTag, 'alice:4.5-stars');
+    const hailMaryAfterReRate = await alice('/api/items/li_hailmary');
+    assert.ok(hailMaryAfterReRate.data.item.tags.includes('alice:4.5-stars'));
+    assert.ok(!hailMaryAfterReRate.data.item.tags.includes('alice:5-stars'));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

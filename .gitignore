@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+
+# Local environment & secrets
+.env
+.env.*
+!.env.example
+
+# SQLite database & runtime data
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# Logs & OS clutter
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db

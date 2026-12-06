@@ -1,0 +1,759 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import express from 'express';
+import cookieParser from 'cookie-parser';
+import { config as defaultConfig } from './config.js';
+import { createDatabase } from './db.js';
+import { createAbsClient, AbsApiError } from './absClient.js';
+import { createMockAbsClient } from './mockAbsClient.js';
+import { syncItemRatingTag, VALID_TAG_SYNC_MODES } from './tagSync.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
+const COOKIE_NAME = 'abs_companion_sid';
+
+function isValidHalfStar(val) {
+  if (val === null || val === undefined || val === '') return true;
+  const num = Number(val);
+  if (!Number.isFinite(num)) return false;
+  if (num < 0.5 || num > 5) return false;
+  return Math.abs(num * 2 - Math.round(num * 2)) < 1e-9;
+}
+
+function normalizeMediaProgress(mp, fallbackDuration = 0) {
+  if (!mp) {
+    return {
+      isFinished: false,
+      isInProgress: false,
+      hideFromContinueListening: false,
+      progress: 0,
+      currentTime: 0,
+      duration: Number(fallbackDuration || 0),
+      startedAt: null,
+      finishedAt: null,
+      lastUpdate: null
+    };
+  }
+  const isFinished = Boolean(mp.isFinished);
+  const hideFromContinueListening = Boolean(mp.hideFromContinueListening);
+  const progress = Math.max(0, Math.min(1, Number(mp.progress || 0)));
+  const currentTime = Math.max(0, Number(mp.currentTime || 0));
+  const duration = Number(mp.duration || fallbackDuration || 0);
+  // Treat a book as actively "In Progress" only if it is not finished, not dismissed
+  // from Continue Listening, and has meaningful playback (>= 1% or >= 60s listened).
+  const isInProgress =
+    !isFinished &&
+    !hideFromContinueListening &&
+    (progress >= 0.01 || (currentTime >= 60 && progress > 0));
+
+  return {
+    isFinished,
+    isInProgress,
+    hideFromContinueListening,
+    progress,
+    currentTime,
+    duration,
+    startedAt: mp.startedAt || null,
+    finishedAt: mp.finishedAt || null,
+    lastUpdate: mp.lastUpdate || null
+  };
+}
+
+function canUpdateAbsItems(session) {
+  return Boolean(
+    session?.permissions?.update ||
+    session?.permissions?.admin ||
+    session?.userType === 'root' ||
+    session?.userType === 'admin'
+  );
+}
+
+export function createApp({
+  config = defaultConfig,
+  db = createDatabase(config.dataDir),
+  absClient = config.mockAbs ? createMockAbsClient() : createAbsClient(config.absUrl)
+} = {}) {
+  const app = express();
+
+  app.disable('x-powered-by');
+  app.use(express.json({ limit: '1mb' }));
+  app.use(cookieParser());
+
+  // Basic security headers
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'same-origin');
+    next();
+  });
+
+  function setSessionCookie(res, sid, expiresAt) {
+    res.cookie(COOKIE_NAME, sid, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: Boolean(config.cookieSecure),
+      expires: new Date(expiresAt),
+      path: '/'
+    });
+  }
+
+  function requireAuth(req, res, next) {
+    const sid = req.cookies?.[COOKIE_NAME];
+    const session = db.getSession(sid);
+    if (!session) {
+      return res.status(401).json({ error: 'Authentication required' });
+    }
+    req.session = session;
+    return next();
+  }
+
+  function asyncRoute(fn) {
+    return (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+  }
+
+  // Health & public config
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      appTitle: config.appTitle,
+      absPublicUrl: config.absPublicUrl,
+      mockAbs: Boolean(config.mockAbs)
+    });
+  });
+
+  // Auth: login with ABS username+password OR ABS API token
+  app.post(
+    '/api/auth/login',
+    asyncRoute(async (req, res) => {
+      const { username, password, token } = req.body || {};
+      let authPayload;
+      let absToken;
+
+      if (token && String(token).trim()) {
+        absToken = String(token).trim();
+        authPayload = await absClient.authorize(absToken);
+      } else {
+        if (!username || !password) {
+          return res.status(400).json({ error: 'Username and password (or an API token) are required' });
+        }
+        authPayload = await absClient.login(String(username).trim(), String(password));
+        absToken = authPayload.user.token;
+      }
+
+      const absUser = authPayload.user;
+      const userRow = db.upsertUser(absUser);
+      const { sid, expiresAt } = db.createSession({
+        user: absUser,
+        absToken,
+        ttlDays: config.sessionTtlDays
+      });
+
+      // Import already-finished books from ABS progress
+      db.syncAbsFinishedListens(absUser.id, absUser.mediaProgress || []);
+
+      setSessionCookie(res, sid, expiresAt);
+      const session = db.getSession(sid);
+
+      res.json({
+        user: {
+          id: absUser.id,
+          username: absUser.username,
+          type: absUser.type || 'user',
+          canUpdateAbs: canUpdateAbsItems(session),
+          tagSyncMode: userRow.tag_sync_mode,
+          externalLinks: db.getUserExternalLinks(absUser.id)
+        },
+        defaultLibraryId: authPayload.userDefaultLibraryId || null,
+        absPublicUrl: config.absPublicUrl,
+        mockAbs: Boolean(config.mockAbs)
+      });
+    })
+  );
+
+  app.post('/api/auth/logout', (req, res) => {
+    const sid = req.cookies?.[COOKIE_NAME];
+    db.deleteSession(sid);
+    res.clearCookie(COOKIE_NAME, { path: '/' });
+    res.json({ ok: true });
+  });
+
+  app.get(
+    '/api/auth/me',
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      let authPayload;
+      try {
+        authPayload = await absClient.authorize(req.session.absToken);
+      } catch (err) {
+        if (err instanceof AbsApiError && err.status === 401) {
+          db.deleteSession(req.session.sid);
+          res.clearCookie(COOKIE_NAME, { path: '/' });
+          return res.status(401).json({ error: 'Audiobookshelf session expired; please sign in again.' });
+        }
+        throw err;
+      }
+
+      const absUser = authPayload.user;
+      const userRow = db.upsertUser(absUser);
+      db.refreshSession(req.session.sid, absUser, config.sessionTtlDays);
+      db.syncAbsFinishedListens(absUser.id, absUser.mediaProgress || []);
+
+      const freshSession = db.getSession(req.session.sid);
+      res.json({
+        user: {
+          id: absUser.id,
+          username: absUser.username,
+          type: absUser.type || 'user',
+          canUpdateAbs: canUpdateAbsItems(freshSession),
+          tagSyncMode: userRow.tag_sync_mode,
+          externalLinks: db.getUserExternalLinks(absUser.id)
+        },
+        defaultLibraryId: authPayload.userDefaultLibraryId || null,
+        absPublicUrl: config.absPublicUrl,
+        appTitle: config.appTitle,
+        mockAbs: Boolean(config.mockAbs)
+      });
+    })
+  );
+
+  // Libraries
+  app.get(
+    '/api/libraries',
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const libraries = await absClient.getLibraries(req.session.absToken);
+      res.json({ libraries });
+    })
+  );
+
+  // Library items merged with ABS progress + Companion ratings & listens
+  app.get(
+    '/api/libraries/:libraryId/items',
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const { libraryId } = req.params;
+      const [items, authPayload] = await Promise.all([
+        absClient.getLibraryItems(req.session.absToken, libraryId),
+        absClient.authorize(req.session.absToken)
+      ]);
+
+      const mediaProgress = authPayload?.user?.mediaProgress || [];
+      const durationById = new Map(items.map((i) => [i.id, i.duration]));
+
+      // Cache book metadata for stats/activity and sync newly finished ABS items
+      db.upsertBookCacheBatch(items);
+      const newlyImportedListens = db.syncAbsFinishedListens(
+        req.session.userId,
+        mediaProgress,
+        durationById
+      );
+
+      const progressMap = new Map();
+      for (const mp of mediaProgress) {
+        if (mp && mp.libraryItemId && !mp.episodeId) {
+          progressMap.set(
+            mp.libraryItemId,
+            normalizeMediaProgress(mp, durationById.get(mp.libraryItemId) || 0)
+          );
+        }
+      }
+
+      const myRatingsMap = new Map(
+        db.getAllUserRatings(req.session.userId).map((r) => [r.item_id, r])
+      );
+      const householdMap = db.getAllRatingAggregatesMap();
+      const listenCountsMap = db.getUserListenCountsMap(req.session.userId);
+
+      const merged = items.map((item) => {
+        const prog = progressMap.get(item.id) || normalizeMediaProgress(null, item.duration);
+        const myRow = myRatingsMap.get(item.id);
+        const agg = householdMap.get(item.id) || {
+          avgRating: null,
+          ratingCount: 0,
+          publicReviewCount: 0
+        };
+        const listenInfo = listenCountsMap.get(item.id) || {
+          listenCount: 0,
+          lastFinishedAt: null
+        };
+
+        return {
+          ...item,
+          progress: prog,
+          myRating: myRow
+            ? {
+                rating: myRow.rating,
+                review: myRow.review,
+                isPrivate: Boolean(myRow.is_private),
+                updatedAt: myRow.updated_at
+              }
+            : null,
+          household: agg,
+          myListens: listenInfo
+        };
+      });
+
+      res.json({
+        libraryId,
+        total: merged.length,
+        newlyImportedListens,
+        items: merged
+      });
+    })
+  );
+
+  // Single book details (with household reviews & listen history)
+  app.get(
+    '/api/items/:itemId',
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const { itemId } = req.params;
+      const [item, authPayload] = await Promise.all([
+        absClient.getItem(req.session.absToken, itemId),
+        absClient.authorize(req.session.absToken)
+      ]);
+
+      db.upsertBookCacheBatch([item]);
+
+      const mediaProgress = authPayload?.user?.mediaProgress || [];
+      const durationById = new Map([[item.id, item.duration]]);
+      db.syncAbsFinishedListens(req.session.userId, mediaProgress, durationById);
+
+      const mp = mediaProgress.find((p) => p.libraryItemId === itemId && !p.episodeId);
+      const progress = normalizeMediaProgress(mp, item.duration);
+
+      const myRow = db.getUserRating(req.session.userId, itemId);
+      const householdRatings = db.getItemRatings(itemId, req.session.userId);
+      const household = db.getItemRatingAggregate(itemId);
+      const myListens = db.getItemListensForUser(req.session.userId, itemId);
+      const allListens = db.getItemListensAllUsers(itemId);
+
+      res.json({
+        item,
+        progress,
+        myRating: myRow
+          ? {
+              rating: myRow.rating,
+              review: myRow.review,
+              isPrivate: Boolean(myRow.is_private),
+              updatedAt: myRow.updated_at
+            }
+          : null,
+        household,
+        householdRatings,
+        myListens,
+        householdListens: allListens.map((l) => ({
+          id: l.id,
+          userId: l.user_id,
+          username: l.username || l.user_id,
+          finishedAt: l.finished_at,
+          source: l.source,
+          notes: l.user_id === req.session.userId ? l.notes : '',
+          isOwn: l.user_id === req.session.userId
+        })),
+        absItemUrl: `${config.absPublicUrl}/item/${encodeURIComponent(itemId)}`
+      });
+    })
+  );
+
+  // Proxy cover image from ABS so the browser never receives the raw ABS token
+  app.get(
+    '/api/abs/cover/:itemId',
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const cover = await absClient.fetchCover(req.session.absToken, req.params.itemId);
+      if (!cover) {
+        return res.status(404).end();
+      }
+      res.setHeader('Content-Type', cover.contentType);
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      res.send(cover.buffer);
+    })
+  );
+
+  // Save / update / clear rating & review
+  app.put(
+    '/api/items/:itemId/rating',
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const { itemId } = req.params;
+      const { rating, review, isPrivate } = req.body || {};
+
+      if (!isValidHalfStar(rating)) {
+        return res.status(400).json({
+          error: 'Rating must be between 0.5 and 5.0 in 0.5 increments (or null to clear)'
+        });
+      }
+
+      const existing = db.getUserRating(req.session.userId, itemId);
+      const nextRating =
+        rating === undefined
+          ? existing?.rating ?? null
+          : rating === null || rating === ''
+            ? null
+            : Math.round(Number(rating) * 2) / 2;
+      const nextReview = review === undefined ? existing?.review || '' : String(review);
+      const nextPrivate =
+        isPrivate === undefined ? Boolean(existing?.is_private) : Boolean(isPrivate);
+
+      const saved = db.saveRating({
+        userId: req.session.userId,
+        itemId,
+        rating: nextRating,
+        review: nextReview,
+        isPrivate: nextPrivate
+      });
+
+      // Optionally sync rating tag back to Audiobookshelf
+      let tagSync = { synced: false, reason: 'disabled' };
+      try {
+        tagSync = await syncItemRatingTag({
+          absClient,
+          db,
+          session: req.session,
+          itemId
+        });
+      } catch (err) {
+        tagSync = { synced: false, error: err.message };
+      }
+
+      res.json({
+        myRating: saved
+          ? {
+              rating: saved.rating,
+              review: saved.review,
+              isPrivate: Boolean(saved.is_private),
+              updatedAt: saved.updated_at
+            }
+          : null,
+        household: db.getItemRatingAggregate(itemId),
+        householdRatings: db.getItemRatings(itemId, req.session.userId),
+        tagSync
+      });
+    })
+  );
+
+  // Two-way finished/unfinished progress sync with Audiobookshelf
+  app.post(
+    '/api/items/:itemId/progress',
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const { itemId } = req.params;
+      const { isFinished, finishedAt, logListen = true, notes = '' } = req.body || {};
+      const finishedFlag = Boolean(isFinished);
+      const cached = db.getBookCache(itemId);
+      let duration = cached?.duration || 0;
+
+      if (!duration) {
+        try {
+          const item = await absClient.getItem(req.session.absToken, itemId);
+          db.upsertBookCacheBatch([item]);
+          duration = item.duration || 0;
+        } catch {
+          // Proceed with 0 duration if ABS item lookup fails
+        }
+      }
+
+      const finishedTs = finishedFlag ? Number(finishedAt) || Date.now() : null;
+      const payload = finishedFlag
+        ? {
+            isFinished: true,
+            progress: 1,
+            currentTime: duration,
+            duration,
+            finishedAt: finishedTs
+          }
+        : {
+            isFinished: false,
+            progress: 0,
+            currentTime: 0,
+            duration,
+            finishedAt: null
+          };
+
+      await absClient.updateProgress(req.session.absToken, itemId, payload);
+
+      let addedListen = null;
+      if (finishedFlag && logListen) {
+        const existing = db.getItemListensForUser(req.session.userId, itemId);
+        const recentSameDay = existing.some(
+          (l) => Math.abs(l.finished_at - finishedTs) < 5 * 60 * 1000
+        );
+        if (!recentSameDay) {
+          addedListen = db.addListen({
+            userId: req.session.userId,
+            itemId,
+            finishedAt: finishedTs,
+            source: existing.length > 0 ? 'relisten' : 'manual',
+            notes,
+            durationSec: duration
+          });
+        }
+      }
+
+      res.json({
+        progress: {
+          isFinished: finishedFlag,
+          isInProgress: false,
+          hideFromContinueListening: false,
+          progress: finishedFlag ? 1 : 0,
+          currentTime: finishedFlag ? duration : 0,
+          duration,
+          finishedAt: finishedTs,
+          lastUpdate: Date.now()
+        },
+        addedListen,
+        myListens: db.getItemListensForUser(req.session.userId, itemId)
+      });
+    })
+  );
+
+  // Listen history (manual finishes & re-listens)
+  app.post(
+    '/api/items/:itemId/listens',
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const { itemId } = req.params;
+      const { finishedAt, notes = '', syncToAbs = false } = req.body || {};
+      const ts = Number(finishedAt) || Date.now();
+
+      const cached = db.getBookCache(itemId);
+      const duration = cached?.duration || 0;
+      const existing = db.getItemListensForUser(req.session.userId, itemId);
+
+      const listen = db.addListen({
+        userId: req.session.userId,
+        itemId,
+        finishedAt: ts,
+        source: existing.length > 0 ? 'relisten' : 'manual',
+        notes,
+        durationSec: duration
+      });
+
+      if (syncToAbs) {
+        await absClient.updateProgress(req.session.absToken, itemId, {
+          isFinished: true,
+          progress: 1,
+          currentTime: duration,
+          duration,
+          finishedAt: ts
+        });
+      }
+
+      res.status(201).json({
+        listen,
+        myListens: db.getItemListensForUser(req.session.userId, itemId)
+      });
+    })
+  );
+
+  app.patch(
+    '/api/listens/:listenId',
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const { finishedAt, notes } = req.body || {};
+      const updated = db.updateListen({
+        id: req.params.listenId,
+        userId: req.session.userId,
+        finishedAt,
+        notes
+      });
+      if (!updated) {
+        return res.status(404).json({ error: 'Listen entry not found' });
+      }
+      res.json({ listen: updated });
+    })
+  );
+
+  app.delete(
+    '/api/listens/:listenId',
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const deleted = db.deleteListen(req.params.listenId, req.session.userId);
+      if (!deleted) {
+        return res.status(404).json({ error: 'Listen entry not found' });
+      }
+      res.json({ ok: true });
+    })
+  );
+
+  // Activity feed (household or personal)
+  app.get(
+    '/api/activity',
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const scope = req.query.scope === 'me' ? 'me' : 'all';
+      const limit = Number(req.query.limit || 60);
+      const events = db.getRecentActivity({
+        viewerUserId: req.session.userId,
+        scope,
+        limit
+      });
+      res.json({ scope, events });
+    })
+  );
+
+  // Stats dashboard
+  app.get(
+    '/api/stats',
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const scope = req.query.scope === 'household' ? 'household' : 'me';
+      const year = req.query.year && req.query.year !== 'all' ? String(req.query.year) : 'all';
+      const stats = db.getStats({
+        scope,
+        userId: req.session.userId,
+        year
+      });
+      res.json(stats);
+    })
+  );
+
+  // Settings & Tag Sync
+  app.get(
+    '/api/settings',
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const userRow = db.getUser(req.session.userId);
+      res.json({
+        tagSyncMode: userRow?.tag_sync_mode || 'off',
+        externalLinks: db.getUserExternalLinks(req.session.userId),
+        canUpdateAbs: canUpdateAbsItems(req.session),
+        absUrl: config.absUrl,
+        absPublicUrl: config.absPublicUrl,
+        householdUsers: db.listUsers().map((u) => ({
+          id: u.id,
+          username: u.username,
+          userType: u.user_type
+        }))
+      });
+    })
+  );
+
+  app.patch(
+    '/api/settings',
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const { tagSyncMode, externalLinks } = req.body || {};
+      const result = {};
+
+      if (tagSyncMode !== undefined) {
+        if (!VALID_TAG_SYNC_MODES.includes(tagSyncMode)) {
+          return res.status(400).json({
+            error: `tagSyncMode must be one of: ${VALID_TAG_SYNC_MODES.join(', ')}`
+          });
+        }
+        if (tagSyncMode !== 'off' && !canUpdateAbsItems(req.session)) {
+          return res.status(403).json({
+            error: 'Your Audiobookshelf account does not have permission to update item tags'
+          });
+        }
+        const updated = db.updateUserTagSync(req.session.userId, tagSyncMode);
+        result.tagSyncMode = updated.tag_sync_mode;
+      } else {
+        const userRow = db.getUser(req.session.userId);
+        result.tagSyncMode = userRow?.tag_sync_mode || 'off';
+      }
+
+      if (externalLinks !== undefined) {
+        if (typeof externalLinks !== 'object' || externalLinks === null) {
+          return res.status(400).json({ error: 'externalLinks must be an object' });
+        }
+        result.externalLinks = db.updateUserExternalLinks(req.session.userId, externalLinks);
+      } else {
+        result.externalLinks = db.getUserExternalLinks(req.session.userId);
+      }
+
+      res.json(result);
+    })
+  );
+
+  app.post(
+    '/api/settings/sync-tags',
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const userRow = db.getUser(req.session.userId);
+      const mode = userRow?.tag_sync_mode || 'off';
+      if (mode === 'off') {
+        return res.status(400).json({ error: 'Enable a Tag Sync mode before syncing tags' });
+      }
+      if (!canUpdateAbsItems(req.session)) {
+        return res.status(403).json({
+          error: 'Your Audiobookshelf account does not have permission to update item tags'
+        });
+      }
+
+      const itemIds = new Set();
+      if (mode === 'average') {
+        for (const itemId of db.getAllRatingAggregatesMap().keys()) {
+          itemIds.add(itemId);
+        }
+      } else {
+        for (const r of db.getAllUserRatings(req.session.userId)) {
+          if (r.rating !== null) itemIds.add(r.item_id);
+        }
+      }
+
+      let updated = 0;
+      let unchanged = 0;
+      const errors = [];
+
+      for (const itemId of itemIds) {
+        try {
+          const result = await syncItemRatingTag({
+            absClient,
+            db,
+            session: req.session,
+            itemId
+          });
+          if (result.changed) updated += 1;
+          else unchanged += 1;
+        } catch (err) {
+          errors.push({ itemId, error: err.message });
+        }
+      }
+
+      res.json({
+        mode,
+        total: itemIds.size,
+        updated,
+        unchanged,
+        failed: errors.length,
+        errors
+      });
+    })
+  );
+
+  // Serve static frontend
+  app.use(express.static(PUBLIC_DIR));
+
+  // SPA fallback for non-API routes
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api/')) return next();
+    res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
+  });
+
+  // Central error handler
+  app.use((err, _req, res, _next) => {
+    if (err instanceof AbsApiError) {
+      return res.status(err.status >= 400 && err.status < 600 ? err.status : 502).json({
+        error: err.message
+      });
+    }
+    console.error('[abs-companion] unhandled error:', err);
+    return res.status(500).json({ error: err.message || 'Internal server error' });
+  });
+
+  return { app, db, absClient };
+}
+
+// Start server when run directly
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const { app } = createApp();
+  app.listen(defaultConfig.port, defaultConfig.host, () => {
+    console.log(
+      `[abs-companion] listening on http://${defaultConfig.host}:${defaultConfig.port}` +
+        ` (ABS_URL=${defaultConfig.mockAbs ? 'MOCK_ABS' : defaultConfig.absUrl})`
+    );
+  });
+}

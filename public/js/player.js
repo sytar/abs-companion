@@ -26,6 +26,8 @@ const player = {
   sleepEndsAt: null,
   sleepChapterEnd: null,
   openMenu: null, // null | 'chapters' | 'sleep'
+  drivingMode: false,
+  wakeLock: null,
   lastSyncAt: 0,
   accumulatedListened: 0,
   lastTickAt: null,
@@ -79,6 +81,79 @@ function getCurrentChapter() {
     if (t >= player.chapters[i].start - 0.5) return player.chapters[i];
   }
   return player.chapters[0];
+}
+
+function getCurrentChapterIndex() {
+  if (!player.chapters.length) return -1;
+  const t = player.currentTime;
+  for (let i = player.chapters.length - 1; i >= 0; i -= 1) {
+    if (t >= player.chapters[i].start - 0.5) return i;
+  }
+  return 0;
+}
+
+function jumpChapter(delta) {
+  if (!player.chapters.length) return;
+  const idx = getCurrentChapterIndex();
+  // If pressing Prev Chapter more than 4s into a chapter, restart current chapter first
+  if (delta < 0 && idx >= 0 && player.currentTime - player.chapters[idx].start > 4) {
+    seekToGlobal(player.chapters[idx].start);
+    return;
+  }
+  const nextIdx = Math.max(0, Math.min(player.chapters.length - 1, idx + delta));
+  seekToGlobal(player.chapters[nextIdx].start);
+}
+
+async function acquireWakeLock() {
+  if (!('wakeLock' in navigator) || player.wakeLock) return;
+  try {
+    player.wakeLock = await navigator.wakeLock.request('screen');
+    player.wakeLock.addEventListener('release', () => {
+      player.wakeLock = null;
+    });
+  } catch {
+    // Wake Lock requires HTTPS/active tab; fail silently
+  }
+}
+
+async function releaseWakeLock() {
+  if (!player.wakeLock) return;
+  try {
+    await player.wakeLock.release();
+  } catch {
+    // ignore
+  }
+  player.wakeLock = null;
+}
+
+function setDrivingMode(enabled) {
+  player.drivingMode = Boolean(enabled);
+  player.openMenu = null;
+  document.body.classList.toggle('driving-mode-open', player.drivingMode);
+  if (player.drivingMode) acquireWakeLock();
+  else releaseWakeLock();
+  renderPlayer();
+}
+
+function cycleSleepQuick() {
+  const hasChapters = player.chapters.length > 0;
+  if (!player.sleepMode) {
+    setSleepTimer('timer', 15);
+  } else if (player.sleepMode === 'timer' && player.sleepEndsAt) {
+    const remMin = Math.ceil((player.sleepEndsAt - Date.now()) / 60000);
+    if (remMin <= 16) setSleepTimer('timer', 30);
+    else if (remMin <= 31) setSleepTimer('timer', 45);
+    else if (hasChapters) setSleepTimer('chapter');
+    else {
+      clearSleepTimer();
+      showToast('Sleep timer cleared', 'info');
+      renderPlayer();
+    }
+  } else {
+    clearSleepTimer();
+    showToast('Sleep timer cleared', 'info');
+    renderPlayer();
+  }
 }
 
 function findTrackForTime(globalTime) {
@@ -397,7 +472,10 @@ export async function stopPlayer() {
   player.tracks = [];
   player.chapters = [];
   player.openMenu = null;
+  player.drivingMode = false;
+  releaseWakeLock();
   document.body.classList.remove('has-audio-player');
+  document.body.classList.remove('driving-mode-open');
   renderPlayer();
   notify();
 }
@@ -415,32 +493,41 @@ function cycleSpeed() {
 function updateLiveReadouts() {
   const root = document.getElementById('player-root');
   if (!root || !player.active) return;
-  const range = root.querySelector('#player-scrubber');
-  const curEl = root.querySelector('#player-time-cur');
-  const remEl = root.querySelector('#player-time-rem');
-  const chEl = root.querySelector('#player-chapter-label');
-  const sleepBadge = root.querySelector('#player-sleep-badge');
 
-  if (range && !range.dataset.dragging) {
-    range.value = String(Math.floor(player.currentTime));
-  }
-  if (curEl) curEl.textContent = formatClock(player.currentTime);
-  if (remEl) remEl.textContent = `-${formatClock(Math.max(0, player.duration - player.currentTime))}`;
-  if (chEl) {
-    const ch = getCurrentChapter();
-    chEl.textContent = ch ? ch.title : player.author;
-  }
-  if (sleepBadge) {
-    if (player.sleepMode === 'timer' && player.sleepEndsAt) {
-      const rem = Math.max(0, Math.ceil((player.sleepEndsAt - Date.now()) / 60000));
-      sleepBadge.textContent = `${rem}m`;
-      sleepBadge.classList.remove('hidden');
-    } else if (player.sleepMode === 'chapter') {
-      sleepBadge.textContent = 'Ch';
-      sleepBadge.classList.remove('hidden');
-    } else {
-      sleepBadge.classList.add('hidden');
+  const ch = getCurrentChapter();
+  const curText = formatClock(player.currentTime);
+  const remText = `-${formatClock(Math.max(0, player.duration - player.currentTime))}`;
+  const chText = ch ? ch.title : player.author;
+
+  root.querySelectorAll('.player-scrubber, .driving-scrubber').forEach((range) => {
+    if (!range.dataset.dragging) {
+      range.value = String(Math.floor(player.currentTime));
     }
+  });
+  root.querySelectorAll('.js-player-cur').forEach((el) => {
+    el.textContent = curText;
+  });
+  root.querySelectorAll('.js-player-rem').forEach((el) => {
+    el.textContent = remText;
+  });
+  root.querySelectorAll('.js-player-chapter').forEach((el) => {
+    el.textContent = chText;
+  });
+
+  let sleepText = '';
+  if (player.sleepMode === 'timer' && player.sleepEndsAt) {
+    sleepText = `${Math.max(1, Math.ceil((player.sleepEndsAt - Date.now()) / 60000))}m`;
+  } else if (player.sleepMode === 'chapter') {
+    sleepText = 'Ch';
+  }
+  const sleepBadge = root.querySelector('#player-sleep-badge');
+  if (sleepBadge) {
+    sleepBadge.textContent = sleepText;
+    sleepBadge.classList.toggle('hidden', !sleepText);
+  }
+  const driveSleep = root.querySelector('#driving-sleep-label');
+  if (driveSleep) {
+    driveSleep.textContent = sleepText ? `Sleep: ${sleepText}` : 'Sleep: Off';
   }
 }
 
@@ -463,7 +550,78 @@ function renderPlayer() {
     sleepBadgeText = 'Ch';
   }
 
+  const CAR_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 17h14v-5l-2-5H7l-2 5v5z"/><circle cx="7.5" cy="17" r="1.8"/><circle cx="16.5" cy="17" r="1.8"/><path d="M5 12h14"/></svg>`;
+
   root.innerHTML = `
+    ${
+      player.drivingMode
+        ? `
+      <div class="driving-overlay" role="dialog" aria-modal="true" aria-label="Driving Mode Player">
+        <div class="driving-topbar">
+          <div class="driving-title-wrap">
+            <div class="driving-title">${escapeHtml(player.title)}</div>
+            <div class="driving-sub js-player-chapter">${escapeHtml(chapter ? chapter.title : player.author)}</div>
+          </div>
+          <button type="button" id="driving-exit-btn" class="driving-exit-btn" aria-label="Exit Driving Mode">
+            ✕ Exit
+          </button>
+        </div>
+
+        <div class="driving-center">
+          ${
+            player.itemId
+              ? `<img class="driving-cover" src="/api/abs/cover/${encodeURIComponent(player.itemId)}" alt="" onerror="this.style.display='none';" />`
+              : ''
+          }
+          <div class="driving-scrubber-wrap">
+            <input
+              id="driving-scrubber"
+              class="driving-scrubber"
+              type="range"
+              min="0"
+              max="${Math.max(1, Math.floor(player.duration))}"
+              value="${Math.floor(player.currentTime)}"
+              ${player.loading ? 'disabled' : ''}
+            />
+            <div class="driving-time-row">
+              <span class="js-player-cur">${formatClock(player.currentTime)}</span>
+              <span class="js-player-rem">-${formatClock(Math.max(0, player.duration - player.currentTime))}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="driving-primary-controls">
+          <button type="button" id="driving-back-btn" class="driving-skip-btn" ${player.loading ? 'disabled' : ''}>
+            <span class="driving-skip-num">↺ 15s</span>
+            <span class="driving-skip-lbl">Back</span>
+          </button>
+          <button type="button" id="driving-play-btn" class="driving-play-btn" aria-label="${player.playing ? 'Pause' : 'Play'}" ${player.loading ? 'disabled' : ''}>
+            ${player.loading ? '…' : player.playing ? '❚❚' : '▶'}
+          </button>
+          <button type="button" id="driving-fwd-btn" class="driving-skip-btn" ${player.loading ? 'disabled' : ''}>
+            <span class="driving-skip-num">30s ↻</span>
+            <span class="driving-skip-lbl">Forward</span>
+          </button>
+        </div>
+
+        <div class="driving-secondary-row">
+          ${
+            hasChapters
+              ? `
+            <button type="button" id="driving-prev-ch" class="driving-sec-btn" ${player.loading ? 'disabled' : ''}>⏮ Prev Ch</button>
+            <button type="button" id="driving-next-ch" class="driving-sec-btn" ${player.loading ? 'disabled' : ''}>Next Ch ⏭</button>
+          `
+              : ''
+          }
+          <button type="button" id="driving-speed-btn" class="driving-sec-btn">Speed: ${speedLabel}</button>
+          <button type="button" id="driving-sleep-btn" class="driving-sec-btn ${player.sleepMode ? 'active' : ''}">
+            <span id="driving-sleep-label">${sleepBadgeText ? `Sleep: ${sleepBadgeText}` : 'Sleep: Off'}</span>
+          </button>
+        </div>
+      </div>`
+        : ''
+    }
+
     <div class="audio-player-bar" role="region" aria-label="Audiobook Player">
       ${
         player.openMenu === 'chapters' && hasChapters
@@ -513,7 +671,7 @@ function renderPlayer() {
       }
 
       <div class="player-scrubber-row">
-        <span id="player-time-cur" class="player-time">${formatClock(player.currentTime)}</span>
+        <span id="player-time-cur" class="player-time js-player-cur">${formatClock(player.currentTime)}</span>
         <input
           id="player-scrubber"
           class="player-scrubber"
@@ -523,7 +681,7 @@ function renderPlayer() {
           value="${Math.floor(player.currentTime)}"
           ${player.loading ? 'disabled' : ''}
         />
-        <span id="player-time-rem" class="player-time">-${formatClock(Math.max(0, player.duration - player.currentTime))}</span>
+        <span id="player-time-rem" class="player-time js-player-rem">-${formatClock(Math.max(0, player.duration - player.currentTime))}</span>
       </div>
 
       <div class="player-main-row">
@@ -535,7 +693,7 @@ function renderPlayer() {
           }
           <div class="player-meta">
             <div class="player-title">${escapeHtml(player.title)}</div>
-            <div id="player-chapter-label" class="player-sub">${escapeHtml(chapter ? chapter.title : player.author)}</div>
+            <div id="player-chapter-label" class="player-sub js-player-chapter">${escapeHtml(chapter ? chapter.title : player.author)}</div>
           </div>
         </div>
 
@@ -548,6 +706,9 @@ function renderPlayer() {
         </div>
 
         <div class="player-extras">
+          <button type="button" id="player-driving-btn" class="player-pill-btn player-driving-btn" title="Driving Mode (full-screen large controls)" aria-label="Driving Mode">
+            ${CAR_SVG}
+          </button>
           <button type="button" id="player-speed-btn" class="player-pill-btn" title="Playback speed">${speedLabel}</button>
           ${
             hasChapters
@@ -563,18 +724,21 @@ function renderPlayer() {
     </div>
   `;
 
-  const scrubber = root.querySelector('#player-scrubber');
-  scrubber?.addEventListener('input', () => {
-    scrubber.dataset.dragging = '1';
-    const previewTime = Number(scrubber.value);
-    const curEl = root.querySelector('#player-time-cur');
-    const remEl = root.querySelector('#player-time-rem');
-    if (curEl) curEl.textContent = formatClock(previewTime);
-    if (remEl) remEl.textContent = `-${formatClock(Math.max(0, player.duration - previewTime))}`;
-  });
-  scrubber?.addEventListener('change', () => {
-    delete scrubber.dataset.dragging;
-    seekToGlobal(Number(scrubber.value));
+  root.querySelectorAll('.player-scrubber, .driving-scrubber').forEach((scrubber) => {
+    scrubber.addEventListener('input', () => {
+      scrubber.dataset.dragging = '1';
+      const previewTime = Number(scrubber.value);
+      root.querySelectorAll('.js-player-cur').forEach((el) => {
+        el.textContent = formatClock(previewTime);
+      });
+      root.querySelectorAll('.js-player-rem').forEach((el) => {
+        el.textContent = `-${formatClock(Math.max(0, player.duration - previewTime))}`;
+      });
+    });
+    scrubber.addEventListener('change', () => {
+      delete scrubber.dataset.dragging;
+      seekToGlobal(Number(scrubber.value));
+    });
   });
 
   root.querySelector('#player-book-open')?.addEventListener('click', () => {
@@ -586,6 +750,7 @@ function renderPlayer() {
   });
   root.querySelector('#player-back-btn')?.addEventListener('click', () => seekBy(-15));
   root.querySelector('#player-fwd-btn')?.addEventListener('click', () => seekBy(30));
+  root.querySelector('#player-driving-btn')?.addEventListener('click', () => setDrivingMode(true));
   root.querySelector('#player-speed-btn')?.addEventListener('click', cycleSpeed);
   root.querySelector('#player-chapters-btn')?.addEventListener('click', () => {
     player.openMenu = player.openMenu === 'chapters' ? null : 'chapters';
@@ -596,6 +761,19 @@ function renderPlayer() {
     renderPlayer();
   });
   root.querySelector('#player-close-btn')?.addEventListener('click', () => stopPlayer());
+
+  // Driving Mode controls
+  root.querySelector('#driving-exit-btn')?.addEventListener('click', () => setDrivingMode(false));
+  root.querySelector('#driving-play-btn')?.addEventListener('click', () => {
+    if (player.playing) pausePlayback();
+    else resumePlayback();
+  });
+  root.querySelector('#driving-back-btn')?.addEventListener('click', () => seekBy(-15));
+  root.querySelector('#driving-fwd-btn')?.addEventListener('click', () => seekBy(30));
+  root.querySelector('#driving-prev-ch')?.addEventListener('click', () => jumpChapter(-1));
+  root.querySelector('#driving-next-ch')?.addEventListener('click', () => jumpChapter(1));
+  root.querySelector('#driving-speed-btn')?.addEventListener('click', cycleSpeed);
+  root.querySelector('#driving-sleep-btn')?.addEventListener('click', cycleSleepQuick);
   root.querySelectorAll('.player-close-popover').forEach((btn) => {
     btn.addEventListener('click', () => {
       player.openMenu = null;

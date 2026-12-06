@@ -92,6 +92,28 @@ export class AbsApiError extends Error {
   }
 }
 
+export function normalizeServerUrl(input) {
+  const raw = String(input || '').trim();
+  if (!raw) {
+    throw new AbsApiError('Audiobookshelf server URL is required', 400);
+  }
+  const withScheme = /^https?:\/\//i.test(raw) ? raw : `http://${raw}`;
+  let parsed;
+  try {
+    parsed = new URL(withScheme);
+  } catch {
+    throw new AbsApiError('Please enter a valid Audiobookshelf URL (e.g. http://192.168.1.50:13378)', 400);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new AbsApiError('Audiobookshelf URL must use http:// or https://', 400);
+  }
+  if (!parsed.hostname) {
+    throw new AbsApiError('Audiobookshelf URL must include a valid host or IP address', 400);
+  }
+  const cleanPath = parsed.pathname.replace(/\/+$/, '');
+  return `${parsed.origin}${cleanPath}`;
+}
+
 export function createAbsClient(baseUrl) {
   const root = String(baseUrl || '').replace(/\/+$/, '');
   const rootWithoutSubpath = root.replace(/\/audiobookshelf$/i, '');
@@ -144,6 +166,26 @@ export function createAbsClient(baseUrl) {
 
   return {
     normalizeItem,
+
+    async ping() {
+      const opts = {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(8000)
+      };
+      let res = await rawFetch(`${root}/ping`, opts);
+      if (res.status === 404 && rootWithoutSubpath !== root) {
+        res = await rawFetch(`${rootWithoutSubpath}/ping`, opts);
+      }
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || data.success !== true) {
+        throw new AbsApiError(
+          `Connected to ${root}, but it did not respond like an Audiobookshelf server (HTTP ${res.status}). Check the IP, port, and any subpath (e.g. /audiobookshelf).`,
+          502
+        );
+      }
+      return { ok: true, absUrl: root };
+    },
 
     async login(username, password) {
       const data = await request('/login', {

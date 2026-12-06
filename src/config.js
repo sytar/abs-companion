@@ -4,7 +4,7 @@ function stripTrailingSlash(url) {
   return String(url || '').trim().replace(/\/+$/, '');
 }
 
-const absUrl = stripTrailingSlash(process.env.ABS_URL || 'http://audiobookshelf:80');
+const absUrl = stripTrailingSlash(process.env.ABS_URL || '');
 const absPublicUrl = stripTrailingSlash(process.env.ABS_PUBLIC_URL || absUrl);
 
 export const config = {
@@ -12,6 +12,7 @@ export const config = {
   host: process.env.HOST || '0.0.0.0',
   absUrl,
   absPublicUrl,
+  absUrlFromEnv: Boolean(absUrl),
   dataDir: path.resolve(process.env.DATA_DIR || './data'),
   cookieSecure: process.env.COOKIE_SECURE === 'true',
   sessionTtlDays: Number(process.env.SESSION_TTL_DAYS || 30),

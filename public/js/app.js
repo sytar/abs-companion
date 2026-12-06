@@ -28,6 +28,8 @@ const state = {
   user: null,
   appTitle: 'ABS Companion',
   absPublicUrl: '',
+  configured: true,
+  configSource: 'none',
   mockAbs: false,
   view: 'library', // library | activity | stats | settings
   libraries: [],
@@ -85,10 +87,17 @@ async function boot() {
     const health = await apiFetch('/api/health');
     state.appTitle = health.appTitle || 'ABS Companion';
     state.absPublicUrl = health.absPublicUrl || '';
+    state.configured = health.configured !== false;
+    state.configSource = health.configSource || 'none';
     state.mockAbs = Boolean(health.mockAbs);
     document.title = `${state.appTitle} — Ratings & Listen Tracker`;
   } catch {
     // Continue to auth check
+  }
+
+  if (!state.configured) {
+    renderSetup();
+    return;
   }
 
   try {
@@ -97,6 +106,128 @@ async function boot() {
   } catch {
     renderLogin();
   }
+}
+
+function renderSetup() {
+  let absUrlVal = '';
+  let absPublicUrlVal = '';
+  let errorMessage = '';
+  let successMessage = '';
+
+  function draw() {
+    appRoot.innerHTML = `
+      <div class="login-page">
+        <img src="/favicon.svg?v=2" alt="${escapeHtml(state.appTitle)}" class="login-hero-icon" />
+        <div class="login-card">
+          <h1 class="login-title">Connect to Audiobookshelf</h1>
+          <p class="login-subtitle">
+            Enter your Audiobookshelf server address to finish initial setup. You'll sign in with your Audiobookshelf account next.
+          </p>
+
+          ${errorMessage ? `<div class="error-banner">${escapeHtml(errorMessage)}</div>` : ''}
+          ${
+            successMessage
+              ? `<div class="demo-hint" style="margin-top:0; margin-bottom:14px; border-color:var(--green); color:var(--green-bright);">${escapeHtml(successMessage)}</div>`
+              : ''
+          }
+
+          <form id="setup-form">
+            <div class="form-group">
+              <label for="setup-abs-url">Audiobookshelf Server URL</label>
+              <input
+                id="setup-abs-url"
+                class="input"
+                type="text"
+                placeholder="http://192.168.1.50:13378"
+                value="${escapeHtml(absUrlVal)}"
+                required
+                autofocus
+              />
+              <div class="muted" style="margin-top:6px; font-size:0.78rem;">
+                Include port and any subpath (e.g. <code>http://192.168.1.50:13378/audiobookshelf</code> or <code>http://audiobookshelf:80</code>).
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="setup-public-url">Public / Browser URL <span class="muted">(optional)</span></label>
+              <input
+                id="setup-public-url"
+                class="input"
+                type="text"
+                placeholder="Leave blank to use the same URL"
+                value="${escapeHtml(absPublicUrlVal)}"
+              />
+              <div class="muted" style="margin-top:6px; font-size:0.78rem;">
+                Only needed if your browser opens Audiobookshelf at a different domain or reverse proxy than this container.
+              </div>
+            </div>
+
+            <div style="display:flex; gap:8px; margin-top:10px;">
+              <button type="button" id="setup-test-btn" class="btn" style="flex:1;">
+                Test Connection
+              </button>
+              <button type="submit" id="setup-save-btn" class="btn btn-primary" style="flex:1.4;">
+                Save &amp; Continue
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+
+    const urlInput = appRoot.querySelector('#setup-abs-url');
+    const pubInput = appRoot.querySelector('#setup-public-url');
+    const testBtn = appRoot.querySelector('#setup-test-btn');
+    const saveBtn = appRoot.querySelector('#setup-save-btn');
+
+    testBtn.addEventListener('click', async () => {
+      absUrlVal = urlInput.value.trim();
+      absPublicUrlVal = pubInput.value.trim();
+      errorMessage = '';
+      successMessage = '';
+      testBtn.disabled = true;
+      testBtn.textContent = 'Testing…';
+      try {
+        const resp = await apiFetch('/api/setup/test', {
+          method: 'POST',
+          body: { absUrl: absUrlVal, absPublicUrl: absPublicUrlVal }
+        });
+        absUrlVal = resp.absUrl;
+        successMessage = `Connected to Audiobookshelf at ${resp.absUrl}`;
+        draw();
+      } catch (err) {
+        errorMessage = err.message;
+        draw();
+      }
+    });
+
+    appRoot.querySelector('#setup-form').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      absUrlVal = urlInput.value.trim();
+      absPublicUrlVal = pubInput.value.trim();
+      errorMessage = '';
+      successMessage = '';
+      saveBtn.disabled = true;
+      testBtn.disabled = true;
+      saveBtn.textContent = 'Connecting…';
+      try {
+        const resp = await apiFetch('/api/setup', {
+          method: 'POST',
+          body: { absUrl: absUrlVal, absPublicUrl: absPublicUrlVal }
+        });
+        state.configured = true;
+        state.configSource = 'db';
+        state.absPublicUrl = resp.absPublicUrl;
+        showToast('Connected to Audiobookshelf!', 'success');
+        renderLogin();
+      } catch (err) {
+        errorMessage = err.message;
+        draw();
+      }
+    });
+  }
+
+  draw();
 }
 
 async function onAuthenticated(payload) {
@@ -1429,6 +1560,29 @@ function renderSettingsView(root) {
               <a href="${escapeHtml(s.absPublicUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.absPublicUrl)} ↗</a>
             </div>
           </div>
+
+          ${
+            s.canEditServer
+              ? `
+            <div class="form-group" style="margin-top:12px; padding-top:12px; border-top:1px solid var(--border);">
+              <label for="settings-abs-url">Audiobookshelf Server URL</label>
+              <input id="settings-abs-url" class="input" type="text" value="${escapeHtml(s.absUrl || '')}" placeholder="http://192.168.1.50:13378" />
+            </div>
+            <div class="form-group">
+              <label for="settings-public-url">Public / Browser URL <span class="muted">(optional)</span></label>
+              <input id="settings-public-url" class="input" type="text" value="${escapeHtml(s.absPublicUrl === s.absUrl ? '' : s.absPublicUrl || '')}" placeholder="Same as Server URL" />
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;">
+              <button type="button" id="settings-test-server-btn" class="btn btn-sm">Test Connection</button>
+              <button type="button" id="settings-save-server-btn" class="btn btn-sm btn-primary">Update Server URL</button>
+            </div>
+            <div id="settings-server-status" class="muted" style="margin-bottom:12px; font-size:0.82rem;"></div>
+          `
+              : s.configSource === 'env'
+                ? `<div class="muted" style="font-size:0.82rem; margin-bottom:12px;">Server URL is managed via Docker environment variable (<code>ABS_URL</code>).</div>`
+                : ''
+          }
+
           <div class="form-group">
             <label>Signed-in Household Accounts (${s.householdUsers.length})</label>
             <div class="tag-list">
@@ -1510,6 +1664,62 @@ function renderSettingsView(root) {
       btn.textContent = 'Sync All Existing Ratings Now';
     }
   });
+
+  if (s.canEditServer) {
+    const absUrlInput = root.querySelector('#settings-abs-url');
+    const pubUrlInput = root.querySelector('#settings-public-url');
+    const statusEl = root.querySelector('#settings-server-status');
+    const testServerBtn = root.querySelector('#settings-test-server-btn');
+    const saveServerBtn = root.querySelector('#settings-save-server-btn');
+
+    testServerBtn?.addEventListener('click', async () => {
+      testServerBtn.disabled = true;
+      testServerBtn.textContent = 'Testing…';
+      statusEl.textContent = '';
+      try {
+        const resp = await apiFetch('/api/setup/test', {
+          method: 'POST',
+          body: {
+            absUrl: absUrlInput.value.trim(),
+            absPublicUrl: pubUrlInput.value.trim()
+          }
+        });
+        statusEl.style.color = 'var(--green-bright)';
+        statusEl.textContent = `✓ Connected to ${resp.absUrl}`;
+      } catch (err) {
+        statusEl.style.color = 'var(--danger, #e57373)';
+        statusEl.textContent = err.message;
+      } finally {
+        testServerBtn.disabled = false;
+        testServerBtn.textContent = 'Test Connection';
+      }
+    });
+
+    saveServerBtn?.addEventListener('click', async () => {
+      saveServerBtn.disabled = true;
+      saveServerBtn.textContent = 'Saving…';
+      statusEl.textContent = '';
+      try {
+        const resp = await apiFetch('/api/settings/server', {
+          method: 'PATCH',
+          body: {
+            absUrl: absUrlInput.value.trim(),
+            absPublicUrl: pubUrlInput.value.trim()
+          }
+        });
+        state.absPublicUrl = resp.absPublicUrl;
+        state.settingsData.absUrl = resp.absUrl;
+        state.settingsData.absPublicUrl = resp.absPublicUrl;
+        showToast('Audiobookshelf server URL updated', 'success');
+        renderSettingsView(root);
+      } catch (err) {
+        statusEl.style.color = 'var(--danger, #e57373)';
+        statusEl.textContent = err.message;
+        saveServerBtn.disabled = false;
+        saveServerBtn.textContent = 'Update Server URL';
+      }
+    });
+  }
 }
 
 boot();

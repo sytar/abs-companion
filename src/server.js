@@ -4,7 +4,7 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import { config as defaultConfig } from './config.js';
 import { createDatabase } from './db.js';
-import { createAbsClient, AbsApiError } from './absClient.js';
+import { createAbsClient, AbsApiError, normalizeServerUrl } from './absClient.js';
 import { createMockAbsClient } from './mockAbsClient.js';
 import { syncItemRatingTag, VALID_TAG_SYNC_MODES } from './tagSync.js';
 
@@ -71,9 +71,64 @@ function canUpdateAbsItems(session) {
 export function createApp({
   config = defaultConfig,
   db = createDatabase(config.dataDir),
-  absClient = config.mockAbs ? createMockAbsClient() : createAbsClient(config.absUrl)
+  absClient: injectedAbsClient = null
 } = {}) {
   const app = express();
+  const mockClient = !injectedAbsClient && config.mockAbs ? createMockAbsClient() : null;
+  let cachedClientUrl = '';
+  let cachedClient = null;
+
+  function getEffectiveServerConfig() {
+    if (injectedAbsClient || mockClient) {
+      const pub = config.absPublicUrl || config.absUrl || 'http://localhost:13378';
+      return {
+        configured: true,
+        absUrl: config.absUrl || 'mock://abs',
+        absPublicUrl: pub,
+        source: config.mockAbs ? 'mock' : 'env'
+      };
+    }
+    if (config.absUrl) {
+      return {
+        configured: true,
+        absUrl: config.absUrl,
+        absPublicUrl: config.absPublicUrl || config.absUrl,
+        source: 'env'
+      };
+    }
+    const saved = db.getServerConfig();
+    if (saved.absUrl) {
+      return {
+        configured: true,
+        absUrl: saved.absUrl,
+        absPublicUrl: saved.absPublicUrl || saved.absUrl,
+        source: 'db'
+      };
+    }
+    return {
+      configured: false,
+      absUrl: '',
+      absPublicUrl: '',
+      source: 'none'
+    };
+  }
+
+  function getAbsClient() {
+    if (injectedAbsClient) return injectedAbsClient;
+    if (mockClient) return mockClient;
+    const effective = getEffectiveServerConfig();
+    if (!effective.configured) {
+      throw new AbsApiError(
+        'Audiobookshelf server is not configured yet. Complete the initial setup first.',
+        503
+      );
+    }
+    if (!cachedClient || cachedClientUrl !== effective.absUrl) {
+      cachedClientUrl = effective.absUrl;
+      cachedClient = createAbsClient(effective.absUrl);
+    }
+    return cachedClient;
+  }
 
   app.disable('x-powered-by');
   app.use(express.json({ limit: '1mb' }));
@@ -112,30 +167,95 @@ export function createApp({
 
   // Health & public config
   app.get('/api/health', (_req, res) => {
+    const effective = getEffectiveServerConfig();
     res.json({
       ok: true,
+      configured: effective.configured,
+      configSource: effective.source,
       appTitle: config.appTitle,
-      absPublicUrl: config.absPublicUrl,
+      absPublicUrl: effective.absPublicUrl,
       mockAbs: Boolean(config.mockAbs)
     });
   });
+
+  // First-run setup: test connectivity to an Audiobookshelf server
+  // Allowed when unconfigured OR for an authenticated ABS admin
+  app.post(
+    '/api/setup/test',
+    asyncRoute(async (req, res) => {
+      const effective = getEffectiveServerConfig();
+      if (effective.configured) {
+        const sid = req.cookies?.[COOKIE_NAME];
+        const session = db.getSession(sid);
+        if (!session || !canUpdateAbsItems(session)) {
+          return res.status(403).json({
+            error: 'Server is already configured. Sign in with an Audiobookshelf admin account to test a new URL.'
+          });
+        }
+      }
+
+      const absUrl = normalizeServerUrl(req.body?.absUrl);
+      const absPublicUrl = req.body?.absPublicUrl && String(req.body.absPublicUrl).trim()
+        ? normalizeServerUrl(req.body.absPublicUrl)
+        : absUrl;
+
+      const probe = createAbsClient(absUrl);
+      await probe.ping();
+
+      res.json({ ok: true, absUrl, absPublicUrl });
+    })
+  );
+
+  // First-run setup: save initial Audiobookshelf server URL (one-time, locked once configured)
+  app.post(
+    '/api/setup',
+    asyncRoute(async (req, res) => {
+      const effective = getEffectiveServerConfig();
+      if (effective.configured) {
+        return res.status(409).json({
+          error: 'Audiobookshelf server is already configured. An admin can change it from Settings.'
+        });
+      }
+
+      const absUrl = normalizeServerUrl(req.body?.absUrl);
+      const absPublicUrl = req.body?.absPublicUrl && String(req.body.absPublicUrl).trim()
+        ? normalizeServerUrl(req.body.absPublicUrl)
+        : absUrl;
+
+      const probe = createAbsClient(absUrl);
+      await probe.ping();
+
+      const saved = db.setServerConfig({ absUrl, absPublicUrl });
+      cachedClient = null;
+      cachedClientUrl = '';
+
+      res.json({
+        ok: true,
+        configured: true,
+        absUrl: saved.absUrl,
+        absPublicUrl: saved.absPublicUrl
+      });
+    })
+  );
 
   // Auth: login with ABS username+password OR ABS API token
   app.post(
     '/api/auth/login',
     asyncRoute(async (req, res) => {
+      const client = getAbsClient();
+      const effective = getEffectiveServerConfig();
       const { username, password, token } = req.body || {};
       let authPayload;
       let absToken;
 
       if (token && String(token).trim()) {
         absToken = String(token).trim();
-        authPayload = await absClient.authorize(absToken);
+        authPayload = await client.authorize(absToken);
       } else {
         if (!username || !password) {
           return res.status(400).json({ error: 'Username and password (or an API token) are required' });
         }
-        authPayload = await absClient.login(String(username).trim(), String(password));
+        authPayload = await client.login(String(username).trim(), String(password));
         absToken = authPayload.user.token;
       }
 
@@ -163,7 +283,7 @@ export function createApp({
           externalLinks: db.getUserExternalLinks(absUser.id)
         },
         defaultLibraryId: authPayload.userDefaultLibraryId || null,
-        absPublicUrl: config.absPublicUrl,
+        absPublicUrl: effective.absPublicUrl,
         mockAbs: Boolean(config.mockAbs)
       });
     })
@@ -180,9 +300,11 @@ export function createApp({
     '/api/auth/me',
     requireAuth,
     asyncRoute(async (req, res) => {
+      const client = getAbsClient();
+      const effective = getEffectiveServerConfig();
       let authPayload;
       try {
-        authPayload = await absClient.authorize(req.session.absToken);
+        authPayload = await client.authorize(req.session.absToken);
       } catch (err) {
         if (err instanceof AbsApiError && err.status === 401) {
           db.deleteSession(req.session.sid);
@@ -208,7 +330,7 @@ export function createApp({
           externalLinks: db.getUserExternalLinks(absUser.id)
         },
         defaultLibraryId: authPayload.userDefaultLibraryId || null,
-        absPublicUrl: config.absPublicUrl,
+        absPublicUrl: effective.absPublicUrl,
         appTitle: config.appTitle,
         mockAbs: Boolean(config.mockAbs)
       });
@@ -220,7 +342,7 @@ export function createApp({
     '/api/libraries',
     requireAuth,
     asyncRoute(async (req, res) => {
-      const libraries = await absClient.getLibraries(req.session.absToken);
+      const libraries = await getAbsClient().getLibraries(req.session.absToken);
       res.json({ libraries });
     })
   );
@@ -231,9 +353,10 @@ export function createApp({
     requireAuth,
     asyncRoute(async (req, res) => {
       const { libraryId } = req.params;
+      const client = getAbsClient();
       const [items, authPayload] = await Promise.all([
-        absClient.getLibraryItems(req.session.absToken, libraryId),
-        absClient.authorize(req.session.absToken)
+        client.getLibraryItems(req.session.absToken, libraryId),
+        client.authorize(req.session.absToken)
       ]);
 
       const mediaProgress = authPayload?.user?.mediaProgress || [];
@@ -307,9 +430,11 @@ export function createApp({
     requireAuth,
     asyncRoute(async (req, res) => {
       const { itemId } = req.params;
+      const client = getAbsClient();
+      const effective = getEffectiveServerConfig();
       const [item, authPayload] = await Promise.all([
-        absClient.getItem(req.session.absToken, itemId),
-        absClient.authorize(req.session.absToken)
+        client.getItem(req.session.absToken, itemId),
+        client.authorize(req.session.absToken)
       ]);
 
       db.upsertBookCacheBatch([item]);
@@ -350,7 +475,7 @@ export function createApp({
           notes: l.user_id === req.session.userId ? l.notes : '',
           isOwn: l.user_id === req.session.userId
         })),
-        absItemUrl: `${config.absPublicUrl}/item/${encodeURIComponent(itemId)}`
+        absItemUrl: `${effective.absPublicUrl}/item/${encodeURIComponent(itemId)}`
       });
     })
   );
@@ -360,7 +485,7 @@ export function createApp({
     '/api/abs/cover/:itemId',
     requireAuth,
     asyncRoute(async (req, res) => {
-      const cover = await absClient.fetchCover(req.session.absToken, req.params.itemId);
+      const cover = await getAbsClient().fetchCover(req.session.absToken, req.params.itemId);
       if (!cover) {
         return res.status(404).end();
       }
@@ -407,7 +532,7 @@ export function createApp({
       let tagSync = { synced: false, reason: 'disabled' };
       try {
         tagSync = await syncItemRatingTag({
-          absClient,
+          absClient: getAbsClient(),
           db,
           session: req.session,
           itemId
@@ -445,7 +570,7 @@ export function createApp({
 
       if (!duration) {
         try {
-          const item = await absClient.getItem(req.session.absToken, itemId);
+          const item = await getAbsClient().getItem(req.session.absToken, itemId);
           db.upsertBookCacheBatch([item]);
           duration = item.duration || 0;
         } catch {
@@ -470,7 +595,7 @@ export function createApp({
             finishedAt: null
           };
 
-      await absClient.updateProgress(req.session.absToken, itemId, payload);
+      await getAbsClient().updateProgress(req.session.absToken, itemId, payload);
 
       let addedListen = null;
       if (finishedFlag && logListen) {
@@ -530,7 +655,7 @@ export function createApp({
       });
 
       if (syncToAbs) {
-        await absClient.updateProgress(req.session.absToken, itemId, {
+        await getAbsClient().updateProgress(req.session.absToken, itemId, {
           isFinished: true,
           progress: 1,
           currentTime: duration,
@@ -614,17 +739,57 @@ export function createApp({
     requireAuth,
     asyncRoute(async (req, res) => {
       const userRow = db.getUser(req.session.userId);
+      const effective = getEffectiveServerConfig();
       res.json({
         tagSyncMode: userRow?.tag_sync_mode || 'off',
         externalLinks: db.getUserExternalLinks(req.session.userId),
         canUpdateAbs: canUpdateAbsItems(req.session),
-        absUrl: config.absUrl,
-        absPublicUrl: config.absPublicUrl,
+        absUrl: effective.absUrl,
+        absPublicUrl: effective.absPublicUrl,
+        configSource: effective.source,
+        canEditServer: canUpdateAbsItems(req.session) && effective.source !== 'env' && !config.mockAbs,
         householdUsers: db.listUsers().map((u) => ({
           id: u.id,
           username: u.username,
           userType: u.user_type
         }))
+      });
+    })
+  );
+
+  // Admin-only update of the Audiobookshelf server connection URL
+  app.patch(
+    '/api/settings/server',
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      if (!canUpdateAbsItems(req.session)) {
+        return res.status(403).json({
+          error: 'Only Audiobookshelf admin accounts can change the server connection URL'
+        });
+      }
+      const effective = getEffectiveServerConfig();
+      if (effective.source === 'env' || config.mockAbs) {
+        return res.status(400).json({
+          error: 'Server URL is controlled by Docker environment variables (ABS_URL) and cannot be changed in the UI'
+        });
+      }
+
+      const absUrl = normalizeServerUrl(req.body?.absUrl);
+      const absPublicUrl = req.body?.absPublicUrl && String(req.body.absPublicUrl).trim()
+        ? normalizeServerUrl(req.body.absPublicUrl)
+        : absUrl;
+
+      const probe = createAbsClient(absUrl);
+      await probe.ping();
+
+      const saved = db.setServerConfig({ absUrl, absPublicUrl });
+      cachedClient = null;
+      cachedClientUrl = '';
+
+      res.json({
+        ok: true,
+        absUrl: saved.absUrl,
+        absPublicUrl: saved.absPublicUrl
       });
     })
   );
@@ -700,7 +865,7 @@ export function createApp({
       for (const itemId of itemIds) {
         try {
           const result = await syncItemRatingTag({
-            absClient,
+            absClient: getAbsClient(),
             db,
             session: req.session,
             itemId
@@ -743,7 +908,7 @@ export function createApp({
     return res.status(500).json({ error: err.message || 'Internal server error' });
   });
 
-  return { app, db, absClient };
+  return { app, db, getAbsClient };
 }
 
 // Start server when run directly
@@ -751,9 +916,11 @@ const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPat
 if (isMain) {
   const { app } = createApp();
   app.listen(defaultConfig.port, defaultConfig.host, () => {
+    const absLabel = defaultConfig.mockAbs
+      ? 'MOCK_ABS'
+      : defaultConfig.absUrl || 'configured via Web UI';
     console.log(
-      `[abs-companion] listening on http://${defaultConfig.host}:${defaultConfig.port}` +
-        ` (ABS_URL=${defaultConfig.mockAbs ? 'MOCK_ABS' : defaultConfig.absUrl})`
+      `[abs-companion] listening on http://${defaultConfig.host}:${defaultConfig.port} (ABS_URL=${absLabel})`
     );
   });
 }

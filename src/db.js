@@ -67,6 +67,12 @@ export function createDatabase(dataDir) {
       duration REAL NOT NULL DEFAULT 0,
       updated_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
   `);
 
   // Safe schema migration for existing databases created before external_links_json existed
@@ -90,6 +96,15 @@ export function createDatabase(dataDir) {
     listUsers: db.prepare(`SELECT id, username, user_type, tag_sync_mode, external_links_json, updated_at FROM users ORDER BY username COLLATE NOCASE`),
     updateUserTagSync: db.prepare(`UPDATE users SET tag_sync_mode = ?, updated_at = ? WHERE id = ?`),
     updateUserExternalLinks: db.prepare(`UPDATE users SET external_links_json = ?, updated_at = ? WHERE id = ?`),
+
+    getAppSetting: db.prepare(`SELECT value FROM app_settings WHERE key = ?`),
+    setAppSetting: db.prepare(`
+      INSERT INTO app_settings (key, value, updated_at)
+      VALUES (?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET
+        value = excluded.value,
+        updated_at = excluded.updated_at
+    `),
 
     createSession: db.prepare(`
       INSERT INTO sessions (sid, user_id, username, user_type, abs_token, permissions_json, created_at, expires_at)
@@ -727,6 +742,32 @@ export function createDatabase(dataDir) {
         mostListened,
         members
       };
+    },
+
+    getAppSetting(key) {
+      const row = stmts.getAppSetting.get(String(key));
+      return row ? row.value : null;
+    },
+
+    setAppSetting(key, value) {
+      stmts.setAppSetting.run(String(key), String(value ?? ''), Date.now());
+    },
+
+    getServerConfig() {
+      const absUrl = (this.getAppSetting('abs_url') || '').trim();
+      const absPublicUrl = (this.getAppSetting('abs_public_url') || '').trim();
+      return {
+        absUrl,
+        absPublicUrl: absPublicUrl || absUrl
+      };
+    },
+
+    setServerConfig({ absUrl, absPublicUrl }) {
+      const cleanUrl = String(absUrl || '').trim().replace(/\/+$/, '');
+      const cleanPublic = String(absPublicUrl || cleanUrl).trim().replace(/\/+$/, '');
+      this.setAppSetting('abs_url', cleanUrl);
+      this.setAppSetting('abs_public_url', cleanPublic);
+      return { absUrl: cleanUrl, absPublicUrl: cleanPublic };
     }
   };
 }

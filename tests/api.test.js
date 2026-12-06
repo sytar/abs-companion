@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -272,6 +273,97 @@ test('end-to-end multi-user companion API workflow', async () => {
     assert.ok(!hailMaryAfterReRate.data.item.tags.includes('alice:5-stars'));
   } finally {
     await new Promise((resolve) => server.close(resolve));
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('first-run web setup configures ABS server URL and locks after initial save', async () => {
+  // Minimal fake Audiobookshelf server exposing /ping
+  const fakeAbs = http.createServer((req, res) => {
+    if (req.url === '/ping' || req.url === '/audiobookshelf/ping') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ success: true }));
+      return;
+    }
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Not found' }));
+  });
+  await new Promise((resolve) => fakeAbs.listen(0, '127.0.0.1', resolve));
+  const fakeAbsUrl = `http://127.0.0.1:${fakeAbs.address().port}/audiobookshelf`;
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'abs-companion-setup-test-'));
+  const db = createDatabase(tmpDir);
+  const { app } = createApp({
+    config: {
+      port: 0,
+      host: '127.0.0.1',
+      absUrl: '',
+      absPublicUrl: '',
+      absUrlFromEnv: false,
+      dataDir: tmpDir,
+      cookieSecure: false,
+      sessionTtlDays: 7,
+      mockAbs: false,
+      appTitle: 'ABS Companion Setup Test'
+    },
+    db
+  });
+
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const client = createSessionClient(baseUrl);
+
+  try {
+    // Initially unconfigured
+    const h1 = await client('/api/health');
+    assert.equal(h1.status, 200);
+    assert.equal(h1.data.configured, false);
+    assert.equal(h1.data.configSource, 'none');
+
+    // Test connection succeeds against fake ABS /ping
+    const testRes = await client('/api/setup/test', {
+      method: 'POST',
+      body: { absUrl: fakeAbsUrl }
+    });
+    assert.equal(testRes.status, 200);
+    assert.equal(testRes.data.ok, true);
+    assert.equal(testRes.data.absUrl, fakeAbsUrl);
+
+    // Save initial setup
+    const saveRes = await client('/api/setup', {
+      method: 'POST',
+      body: { absUrl: fakeAbsUrl, absPublicUrl: 'https://books.example.com' }
+    });
+    assert.equal(saveRes.status, 200);
+    assert.equal(saveRes.data.configured, true);
+    assert.equal(saveRes.data.absUrl, fakeAbsUrl);
+    assert.equal(saveRes.data.absPublicUrl, 'https://books.example.com');
+
+    // Health now reports configured from DB
+    const h2 = await client('/api/health');
+    assert.equal(h2.data.configured, true);
+    assert.equal(h2.data.configSource, 'db');
+    assert.equal(h2.data.absPublicUrl, 'https://books.example.com');
+
+    // Second unauthenticated setup attempt is locked (409)
+    const secondTry = await client('/api/setup', {
+      method: 'POST',
+      body: { absUrl: fakeAbsUrl }
+    });
+    assert.equal(secondTry.status, 409);
+
+    // Unauthenticated /api/setup/test is also blocked once configured (403)
+    const unauthTest = await client('/api/setup/test', {
+      method: 'POST',
+      body: { absUrl: fakeAbsUrl }
+    });
+    assert.equal(unauthTest.status, 403);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await new Promise((resolve) => fakeAbs.close(resolve));
     db.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

@@ -7,19 +7,17 @@ services:
     restart: unless-stopped
     ports:
       - "${PORT:-13379}:13379"
-    environment:
-      # Internal URL used by this container to reach Audiobookshelf
-      # Examples: http://audiobookshelf:80 or http://192.168.1.50:13378 or http://192.168.1.50:13378/audiobookshelf
-      - ABS_URL=${ABS_URL:-http://audiobookshelf:80}
-      # Browser-accessible URL opened when clicking "Open in Audiobookshelf"
-      - ABS_PUBLIC_URL=${ABS_PUBLIC_URL:-http://localhost:13378}
-      - DATA_DIR=/data
-      - COOKIE_SECURE=${COOKIE_SECURE:-false}
-      - APP_TITLE=${APP_TITLE:-ABS Companion}
     volumes:
       # Named volume avoids host UID/GID permission issues (container runs as UID 1000).
       # To use a host bind mount instead, run `mkdir -p data && chown -R 1000:1000 data` and use `./data:/data`.
       - abs_companion_data:/data
+    # Optional environment overrides (not required — you can configure your Audiobookshelf
+    # server URL directly in the web UI on first launch):
+    # environment:
+    #   - ABS_URL=http://audiobookshelf:80
+    #   - ABS_PUBLIC_URL=https://books.yourdomain.com
+    #   - COOKIE_SECURE=false
+    #   - APP_TITLE=ABS Companion
     # Allows reaching an ABS container exposed on the Docker host on Linux
     extra_hosts:
       - "host.docker.internal:host-gateway"

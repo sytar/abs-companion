@@ -345,6 +345,116 @@ export function createMockAbsClient() {
       const item = items.get(itemId);
       if (!item) return null;
       return svgCover(item.title, item.author, item.colors[0], item.colors[1]);
+    },
+
+    async startPlaybackSession(token, itemId) {
+      const user = getUserByToken(token);
+      const item = items.get(itemId);
+      if (!item) throw new AbsApiError('Item not found', 404);
+      const mp = progressByUser.get(user.id)?.get(itemId);
+      const sessionId = `mock_sess_${itemId}_${Date.now()}`;
+      const half = Math.floor(item.duration / 2);
+      return {
+        sessionId,
+        libraryItemId: item.id,
+        displayTitle: item.title,
+        displayAuthor: item.author,
+        duration: item.duration,
+        currentTime: mp && !mp.isFinished ? Number(mp.currentTime || 0) : 0,
+        playMethod: 0,
+        chapters: [
+          { id: 0, start: 0, end: half, title: 'Chapter 1' },
+          { id: 1, start: half, end: item.duration, title: 'Chapter 2' }
+        ],
+        audioTracks: [
+          {
+            index: 1,
+            startOffset: 0,
+            duration: item.duration,
+            title: `${item.title} - Part 1`,
+            contentUrl: `/s/item/${item.id}/mock.wav`,
+            mimeType: 'audio/wav'
+          }
+        ]
+      };
+    },
+
+    async syncPlaybackSession(token, sessionId, { currentTime = 0, duration = 0 } = {}) {
+      const user = getUserByToken(token);
+      const m = String(sessionId || '').match(/^mock_sess_(li_[^_]+)_/);
+      if (m) {
+        const itemId = m[1];
+        const item = items.get(itemId);
+        if (item) {
+          if (!progressByUser.has(user.id)) progressByUser.set(user.id, new Map());
+          const dur = Number(duration || item.duration || 1);
+          const cur = Math.max(0, Math.min(dur, Number(currentTime || 0)));
+          const isFinished = cur >= dur - 1;
+          progressByUser.get(user.id).set(itemId, {
+            libraryItemId: itemId,
+            episodeId: null,
+            duration: dur,
+            currentTime: cur,
+            progress: dur > 0 ? cur / dur : 0,
+            isFinished,
+            finishedAt: isFinished ? Date.now() : null,
+            lastUpdate: Date.now()
+          });
+        }
+      }
+      return true;
+    },
+
+    async closePlaybackSession(token, sessionId, payload = {}) {
+      return this.syncPlaybackSession(token, sessionId, payload);
+    },
+
+    async streamAudioTrack(token, _contentUrl, rangeHeader = null) {
+      getUserByToken(token);
+      // Generate a tiny 1-second silent PCM WAV buffer (8000 Hz, 8-bit mono)
+      const sampleRate = 8000;
+      const dataSize = sampleRate;
+      const buf = Buffer.alloc(44 + dataSize);
+      buf.write('RIFF', 0);
+      buf.writeUInt32LE(36 + dataSize, 4);
+      buf.write('WAVE', 8);
+      buf.write('fmt ', 12);
+      buf.writeUInt32LE(16, 16);
+      buf.writeUInt16LE(1, 20);
+      buf.writeUInt16LE(1, 22);
+      buf.writeUInt32LE(sampleRate, 24);
+      buf.writeUInt32LE(sampleRate, 28);
+      buf.writeUInt16LE(1, 32);
+      buf.writeUInt16LE(8, 34);
+      buf.write('data', 36);
+      buf.writeUInt32LE(dataSize, 40);
+      buf.fill(128, 44);
+
+      if (rangeHeader) {
+        const m = String(rangeHeader).match(/bytes=(\d+)-(\d*)/);
+        if (m) {
+          const start = Math.min(buf.length - 1, Number(m[1]));
+          const end = m[2] ? Math.min(buf.length - 1, Number(m[2])) : buf.length - 1;
+          const slice = buf.subarray(start, end + 1);
+          return new Response(slice, {
+            status: 206,
+            headers: {
+              'Content-Type': 'audio/wav',
+              'Content-Length': String(slice.length),
+              'Content-Range': `bytes ${start}-${end}/${buf.length}`,
+              'Accept-Ranges': 'bytes'
+            }
+          });
+        }
+      }
+      return new Response(buf, {
+        status: 200,
+        headers: {
+          'Content-Type': 'audio/wav',
+          'Content-Length': String(buf.length),
+          'Accept-Ranges': 'bytes'
+        }
+      });
     }
   };
 }

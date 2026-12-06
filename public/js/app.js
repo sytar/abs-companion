@@ -12,6 +12,13 @@ import {
   createQuickOpenButton,
   closeQuickOpenMenu
 } from './externalLinks.js';
+import {
+  initPlayer,
+  playBook,
+  getPlayerState,
+  subscribePlayer,
+  stopPlayer
+} from './player.js';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -83,6 +90,43 @@ function parseSequenceNum(seq) {
 }
 
 async function boot() {
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
+
+  initPlayer({
+    onOpenBook: (itemId) => {
+      openBookDetails(itemId, () => {
+        if (state.activeLibraryId) loadLibraryItems(state.activeLibraryId, { silent: true });
+      });
+    },
+    onProgressSynced: ({ itemId, currentTime, duration }) => {
+      const target = state.items.find((i) => i.id === itemId);
+      if (target && duration > 0) {
+        const pct = Math.max(0, Math.min(1, currentTime / duration));
+        target.progress = {
+          ...(target.progress || {}),
+          currentTime,
+          duration,
+          progress: pct,
+          isFinished: pct >= 0.995,
+          isInProgress: pct < 0.995 && (pct >= 0.01 || currentTime >= 60),
+          lastUpdate: Date.now()
+        };
+      }
+    }
+  });
+
+  subscribePlayer(() => {
+    const ps = getPlayerState();
+    document.querySelectorAll('.quick-play-btn[data-item-id]').forEach((btn) => {
+      const isThis = ps.active && ps.itemId === btn.dataset.itemId;
+      btn.classList.toggle('btn-primary', isThis);
+      btn.textContent = isThis && ps.playing ? '❚❚' : '▶';
+      btn.title = isThis && ps.playing ? 'Pause playback' : 'Play audiobook';
+    });
+  });
+
   try {
     const health = await apiFetch('/api/health');
     state.appTitle = health.appTitle || 'ABS Companion';
@@ -465,6 +509,7 @@ function renderShell() {
 
   appRoot.querySelector('#logout-btn').addEventListener('click', async () => {
     closeQuickOpenMenu();
+    await stopPlayer();
     await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     state.user = null;
     state.items = [];
@@ -1112,6 +1157,9 @@ function paintLibraryContent() {
             <div class="card-star-slot"></div>
           </div>
           <div class="card-actions">
+            <button type="button" class="btn btn-sm quick-play-btn ${getPlayerState().active && getPlayerState().itemId === item.id ? 'btn-primary' : ''}" data-item-id="${escapeHtml(item.id)}" title="${getPlayerState().active && getPlayerState().itemId === item.id && getPlayerState().playing ? 'Pause playback' : 'Play audiobook'}" style="flex:0 0 auto; padding:5px 10px;">
+              ${getPlayerState().active && getPlayerState().itemId === item.id && getPlayerState().playing ? '❚❚' : '▶'}
+            </button>
             <button type="button" class="btn btn-sm ${isFinished ? 'btn-green' : ''} quick-finish-btn">
               ${isFinished ? '✓ Finished' : 'Mark Finished'}
             </button>
@@ -1139,6 +1187,10 @@ function paintLibraryContent() {
     card.querySelector('.cover-wrap').addEventListener('click', openDetails);
     card.querySelector('.book-title').addEventListener('click', openDetails);
     card.querySelector('.open-details-btn').addEventListener('click', openDetails);
+    card.querySelector('.quick-play-btn').addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      playBook(item.id);
+    });
 
     // Quick inline half-star rating directly on the card
     const starPicker = createStarPicker({

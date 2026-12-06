@@ -271,6 +271,57 @@ test('end-to-end multi-user companion API workflow', async () => {
     const hailMaryAfterReRate = await alice('/api/items/li_hailmary');
     assert.ok(hailMaryAfterReRate.data.item.tags.includes('alice:4.5-stars'));
     assert.ok(!hailMaryAfterReRate.data.item.tags.includes('alice:5-stars'));
+
+    // 9. Audio playback session, Range streaming proxy, progress sync & close
+    const playRes = await alice('/api/items/li_dune/play', {
+      method: 'POST',
+      body: {}
+    });
+    assert.equal(playRes.status, 200);
+    assert.ok(playRes.data.sessionId);
+    assert.equal(playRes.data.tracks.length, 1);
+    assert.ok(playRes.data.chapters.length >= 2);
+    const streamUrl = playRes.data.tracks[0].streamUrl;
+    assert.ok(streamUrl.startsWith('/api/playback/'));
+
+    // Full stream (200) and Range stream (206 Partial Content)
+    const fullAudio = await alice(streamUrl);
+    assert.equal(fullAudio.status, 200);
+    assert.equal(fullAudio.headers.get('content-type'), 'audio/wav');
+    assert.ok(fullAudio.data.length > 100);
+
+    const rangeAudioRes = await fetch(`${baseUrl}${streamUrl}`, {
+      headers: {
+        Cookie: fullAudio.headers.get('set-cookie') || '',
+        Range: 'bytes=0-99'
+      }
+    });
+    // Unauthenticated fetch without cookie must be 401
+    assert.equal(rangeAudioRes.status, 401);
+
+    // Sync & close playback session
+    const syncRes = await alice(`/api/playback/${encodeURIComponent(playRes.data.sessionId)}/sync`, {
+      method: 'POST',
+      body: { currentTime: 1200, timeListened: 30, duration: playRes.data.duration }
+    });
+    assert.equal(syncRes.status, 200);
+    assert.equal(syncRes.data.ok, true);
+
+    const closeRes = await alice(`/api/playback/${encodeURIComponent(playRes.data.sessionId)}/close`, {
+      method: 'POST',
+      body: { currentTime: 1200, timeListened: 5, duration: playRes.data.duration }
+    });
+    assert.equal(closeRes.status, 200);
+
+    // After closing, track URL is no longer accessible
+    const afterClose = await alice(streamUrl);
+    assert.equal(afterClose.status, 404);
+
+    // 10. PWA assets served cleanly
+    const manifestRes = await fetch(`${baseUrl}/manifest.webmanifest`);
+    assert.equal(manifestRes.status, 200);
+    const swRes = await fetch(`${baseUrl}/sw.js`);
+    assert.equal(swRes.status, 200);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     db.close();

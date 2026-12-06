@@ -1,0 +1,31 @@
+{
+  "name": "ABS Companion — Ratings & Listen Tracker",
+  "short_name": "ABS Companion",
+  "description": "Multi-user listening tracker, half-star ratings, reviews, and audio player companion for Audiobookshelf.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#232323",
+  "theme_color": "#232323",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/favicon.svg?v=2",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

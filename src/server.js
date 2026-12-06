@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cookieParser from 'cookie-parser';
@@ -75,6 +76,7 @@ export function createApp({
 } = {}) {
   const app = express();
   const mockClient = !injectedAbsClient && config.mockAbs ? createMockAbsClient() : null;
+  const activePlaybackSessions = new Map(); // key: `${sid}:${absSessionId}` -> { userId, itemId, duration, tracks: Map<index, track>, updatedAt }
   let cachedClientUrl = '';
   let cachedClient = null;
 
@@ -492,6 +494,166 @@ export function createApp({
       res.setHeader('Content-Type', cover.contentType);
       res.setHeader('Cache-Control', 'private, max-age=3600');
       res.send(cover.buffer);
+    })
+  );
+
+  // Start an Audiobookshelf playback session & return proxied track URLs (no files copied)
+  app.post(
+    '/api/items/:itemId/play',
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const { itemId } = req.params;
+      const client = getAbsClient();
+      const sessionData = await client.startPlaybackSession(req.session.absToken, itemId, {
+        deviceInfo: {
+          deviceId: `abs-companion-${req.session.userId}`,
+          clientName: 'ABS Companion Web'
+        },
+        supportedMimeTypes: req.body?.supportedMimeTypes
+      });
+
+      const trackMap = new Map();
+      const tracks = sessionData.audioTracks.map((t) => {
+        trackMap.set(String(t.index), t);
+        return {
+          index: t.index,
+          startOffset: t.startOffset,
+          duration: t.duration,
+          title: t.title,
+          mimeType: t.mimeType,
+          streamUrl: `/api/playback/${encodeURIComponent(sessionData.sessionId)}/track/${encodeURIComponent(t.index)}`
+        };
+      });
+
+      // Prune stale playback sessions older than 24h
+      const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+      for (const [k, v] of activePlaybackSessions.entries()) {
+        if (v.updatedAt < cutoff) activePlaybackSessions.delete(k);
+      }
+
+      const key = `${req.session.sid}:${sessionData.sessionId}`;
+      activePlaybackSessions.set(key, {
+        userId: req.session.userId,
+        itemId: sessionData.libraryItemId,
+        duration: sessionData.duration,
+        tracks: trackMap,
+        updatedAt: Date.now()
+      });
+
+      res.json({
+        sessionId: sessionData.sessionId,
+        libraryItemId: sessionData.libraryItemId,
+        displayTitle: sessionData.displayTitle,
+        displayAuthor: sessionData.displayAuthor,
+        duration: sessionData.duration,
+        currentTime: sessionData.currentTime,
+        chapters: sessionData.chapters,
+        tracks
+      });
+    })
+  );
+
+  // Stream audio bytes directly from Audiobookshelf with Range support (zero disk storage)
+  app.get(
+    '/api/playback/:sessionId/track/:trackIndex',
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const { sessionId, trackIndex } = req.params;
+      const key = `${req.session.sid}:${sessionId}`;
+      const record = activePlaybackSessions.get(key);
+      if (!record) {
+        return res.status(404).json({ error: 'Playback session not found or expired' });
+      }
+      const track = record.tracks.get(String(trackIndex));
+      if (!track || !track.contentUrl) {
+        return res.status(404).json({ error: 'Audio track not found in session' });
+      }
+      record.updatedAt = Date.now();
+
+      const upstream = await getAbsClient().streamAudioTrack(
+        req.session.absToken,
+        track.contentUrl,
+        req.headers.range || null
+      );
+
+      if (!upstream.ok && upstream.status !== 206) {
+        return res.status(upstream.status).end();
+      }
+
+      res.status(upstream.status);
+      const forwardHeaders = ['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag'];
+      for (const h of forwardHeaders) {
+        const val = upstream.headers.get(h);
+        if (val) res.setHeader(h, val);
+      }
+      if (!upstream.headers.get('accept-ranges')) {
+        res.setHeader('Accept-Ranges', 'bytes');
+      }
+      res.setHeader('Cache-Control', 'private, no-store');
+
+      if (!upstream.body) {
+        return res.end();
+      }
+
+      const nodeStream = Readable.fromWeb(upstream.body);
+      req.on('close', () => {
+        try {
+          nodeStream.destroy();
+        } catch {
+          // ignore
+        }
+      });
+      nodeStream.on('error', () => {
+        if (!res.headersSent) res.status(502).end();
+        else res.end();
+      });
+      nodeStream.pipe(res);
+    })
+  );
+
+  // Sync active playback progress back to Audiobookshelf
+  app.post(
+    '/api/playback/:sessionId/sync',
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const { sessionId } = req.params;
+      const { currentTime = 0, timeListened = 0, duration = 0 } = req.body || {};
+      const key = `${req.session.sid}:${sessionId}`;
+      const record = activePlaybackSessions.get(key);
+      if (record) record.updatedAt = Date.now();
+
+      await getAbsClient().syncPlaybackSession(req.session.absToken, sessionId, {
+        currentTime: Number(currentTime || 0),
+        timeListened: Math.max(0, Number(timeListened || 0)),
+        duration: Number(duration || record?.duration || 0)
+      });
+
+      res.json({ ok: true });
+    })
+  );
+
+  // Close active playback session in Audiobookshelf
+  app.post(
+    '/api/playback/:sessionId/close',
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const { sessionId } = req.params;
+      const { currentTime = 0, timeListened = 0, duration = 0 } = req.body || {};
+      const key = `${req.session.sid}:${sessionId}`;
+      const record = activePlaybackSessions.get(key);
+      activePlaybackSessions.delete(key);
+
+      try {
+        await getAbsClient().closePlaybackSession(req.session.absToken, sessionId, {
+          currentTime: Number(currentTime || 0),
+          timeListened: Math.max(0, Number(timeListened || 0)),
+          duration: Number(duration || record?.duration || 0)
+        });
+      } catch {
+        // Closing an already-closed ABS session shouldn't break the UI
+      }
+
+      res.json({ ok: true });
     })
   );
 

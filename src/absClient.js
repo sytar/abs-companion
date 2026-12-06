@@ -285,6 +285,120 @@ export function createAbsClient(baseUrl) {
       const buffer = Buffer.from(await res.arrayBuffer());
       const contentType = res.headers.get('content-type') || 'image/jpeg';
       return { buffer, contentType };
+    },
+
+    async startPlaybackSession(token, itemId, { deviceInfo = {}, supportedMimeTypes = null } = {}) {
+      const mimes = Array.isArray(supportedMimeTypes) && supportedMimeTypes.length > 0
+        ? supportedMimeTypes
+        : [
+            'audio/mpeg',
+            'audio/mp4',
+            'audio/x-m4a',
+            'audio/x-m4b',
+            'audio/aac',
+            'audio/ogg',
+            'audio/webm',
+            'audio/flac',
+            'audio/wav'
+          ];
+
+      const data = await request(`/api/items/${encodeURIComponent(itemId)}/play`, {
+        method: 'POST',
+        token,
+        body: {
+          deviceInfo: {
+            clientName: 'ABS Companion',
+            clientVersion: '1.0.0',
+            deviceId: deviceInfo.deviceId || 'abs-companion-web',
+            ...deviceInfo
+          },
+          forceDirectPlay: true,
+          forceTranscode: false,
+          supportedMimeTypes: mimes,
+          mediaPlayer: 'html5'
+        }
+      });
+
+      if (!data || !data.id) {
+        throw new AbsApiError('Audiobookshelf did not return a valid playback session', 502);
+      }
+
+      const audioTracks = (Array.isArray(data.audioTracks) ? data.audioTracks : []).map((t, idx) => ({
+        index: Number.isFinite(Number(t.index)) ? Number(t.index) : idx + 1,
+        startOffset: Number(t.startOffset || 0),
+        duration: Number(t.duration || 0),
+        title: t.title || `Track ${idx + 1}`,
+        contentUrl: String(t.contentUrl || ''),
+        mimeType: t.mimeType || 'audio/mpeg'
+      }));
+
+      const chapters = (Array.isArray(data.chapters) ? data.chapters : []).map((c, idx) => ({
+        id: c.id ?? idx,
+        start: Number(c.start || 0),
+        end: Number(c.end || 0),
+        title: c.title || `Chapter ${idx + 1}`
+      }));
+
+      return {
+        sessionId: data.id,
+        libraryItemId: data.libraryItemId || itemId,
+        displayTitle: data.displayTitle || data.mediaMetadata?.title || 'Untitled',
+        displayAuthor: data.displayAuthor || data.mediaMetadata?.authorName || '',
+        duration: Number(data.duration || 0),
+        currentTime: Number(data.currentTime || 0),
+        playMethod: data.playMethod,
+        chapters,
+        audioTracks
+      };
+    },
+
+    async syncPlaybackSession(token, sessionId, { currentTime = 0, timeListened = 0, duration = 0 } = {}) {
+      await request(`/api/session/${encodeURIComponent(sessionId)}/sync`, {
+        method: 'POST',
+        token,
+        body: {
+          currentTime: Number(currentTime || 0),
+          timeListened: Math.max(0, Number(timeListened || 0)),
+          duration: Number(duration || 0)
+        }
+      });
+      return true;
+    },
+
+    async closePlaybackSession(token, sessionId, { currentTime = 0, timeListened = 0, duration = 0 } = {}) {
+      await request(`/api/session/${encodeURIComponent(sessionId)}/close`, {
+        method: 'POST',
+        token,
+        body: {
+          currentTime: Number(currentTime || 0),
+          timeListened: Math.max(0, Number(timeListened || 0)),
+          duration: Number(duration || 0)
+        }
+      });
+      return true;
+    },
+
+    async streamAudioTrack(token, contentUrl, rangeHeader = null) {
+      const cleanPath = String(contentUrl || '').trim();
+      if (!cleanPath.startsWith('/') || cleanPath.includes('..')) {
+        throw new AbsApiError('Invalid audio track path', 400);
+      }
+
+      const headers = { Authorization: `Bearer ${token}` };
+      if (rangeHeader) headers.Range = rangeHeader;
+      const opts = { method: 'GET', headers };
+
+      const alreadyHasSubpath =
+        rootWithoutSubpath !== root && cleanPath.toLowerCase().startsWith('/audiobookshelf/');
+      const primaryUrl = alreadyHasSubpath
+        ? `${rootWithoutSubpath}${cleanPath}`
+        : `${root}${cleanPath}`;
+
+      let res = await rawFetch(primaryUrl, opts);
+      if (res.status === 404 && !alreadyHasSubpath && rootWithoutSubpath !== root) {
+        res = await rawFetch(`${rootWithoutSubpath}${cleanPath}`, opts);
+      }
+      return res;
     }
   };
 }

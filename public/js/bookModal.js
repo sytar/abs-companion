@@ -9,6 +9,7 @@ import {
 } from './api.js';
 import { createStarPicker, formatRatingNumber } from './stars.js';
 import { createQuickOpenButton } from './externalLinks.js';
+import { playBook, getPlayerState } from './player.js';
 
 export function openBookModal({ itemId, absPublicUrl = '', externalLinks = {}, onUpdated }) {
   const backdrop = document.getElementById('modal-root');
@@ -113,7 +114,10 @@ export function openBookModal({ itemId, absPublicUrl = '', externalLinks = {}, o
           ${item.description ? `<div class="description-box">${escapeHtml(item.description)}</div>` : ''}
 
           <div class="modal-actions" id="modal-hero-actions">
-            <button type="button" id="modal-toggle-finished" class="btn ${isFinished ? 'btn-green' : 'btn-primary'}">
+            <button type="button" id="modal-play-btn" class="btn btn-primary">
+              ${getPlayerState().active && getPlayerState().itemId === item.id && getPlayerState().playing ? '❚❚ Pause' : '▶ Listen Now'}
+            </button>
+            <button type="button" id="modal-toggle-finished" class="btn ${isFinished ? 'btn-green' : ''}">
               ${isFinished ? '✓ Finished in ABS (Mark Unfinished)' : '✓ Mark Finished in ABS'}
             </button>
           </div>
@@ -230,6 +234,14 @@ export function openBookModal({ itemId, absPublicUrl = '', externalLinks = {}, o
     backdrop.appendChild(panel);
 
     panel.querySelector('.modal-close').addEventListener('click', closeModal);
+    panel.querySelector('#modal-play-btn')?.addEventListener('click', async () => {
+      await playBook(item.id);
+      const ps = getPlayerState();
+      const btn = panel.querySelector('#modal-play-btn');
+      if (btn) {
+        btn.textContent = ps.active && ps.itemId === item.id && ps.playing ? '❚❚ Pause' : '▶ Listen Now';
+      }
+    });
 
     // Mount configurable Quick Open button in modal actions
     const resolvedPublicUrl = absPublicUrl || (absItemUrl ? absItemUrl.replace(/\/item\/[^/]+$/, '') : '');

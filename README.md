@@ -147,4 +147,4 @@ None of these are required for a standard Docker install:
 
 ## License
 
-[MIT](LICENSE)
+[GPL-3.0](LICENSE)

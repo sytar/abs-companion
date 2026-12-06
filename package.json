@@ -2,7 +2,7 @@
   "name": "abs-companion",
   "version": "1.0.0",
   "description": "Multi-user listening tracker, half-star rating system, reviews, and stats companion for Audiobookshelf",
-  "license": "MIT",
+  "license": "GPL-3.0",
   "repository": {
     "type": "git",
     "url": "https://github.com/sytar/abs-companion.git"

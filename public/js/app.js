@@ -46,6 +46,7 @@ const state = {
   libraryMode: 'books', // books | authors | series
   selectedGroup: null, // { type: 'author' | 'series', name: string }
   groupSort: 'name_asc', // name_asc | count_desc | finished_desc | rating_desc | added_desc
+  mobileFiltersOpen: false,
   filters: {
     search: '',
     status: 'all', // all | finished | in_progress | unfinished | rated_me | unrated | household_rated
@@ -417,7 +418,7 @@ function renderShell() {
       <div class="appbar-left">
         <div class="appbar-brand" id="brand-home-btn" title="Go to Library">
           <img src="/favicon.svg?v=2" alt="${escapeHtml(state.appTitle)}" class="appbar-logo" />
-          <span>${escapeHtml(state.appTitle)}</span>
+          <span class="appbar-brand-text">${escapeHtml(state.appTitle)}</span>
         </div>
         ${
           state.libraries.length > 0
@@ -432,12 +433,12 @@ function renderShell() {
       </div>
 
       <div class="appbar-right">
-        <button type="button" id="top-sync-btn" class="btn btn-sm" title="Sync progress from Audiobookshelf">↻ Sync</button>
-        <span class="user-pill" title="Signed in as ${escapeHtml(state.user.username)}">
+        <button type="button" id="top-sync-btn" class="btn btn-sm" title="Sync progress from Audiobookshelf">↻<span class="hide-mobile"> Sync</span></button>
+        <span class="user-pill hide-mobile" title="Signed in as ${escapeHtml(state.user.username)}">
           <span class="user-dot"></span>
           ${escapeHtml(state.user.username)}
         </span>
-        <button type="button" id="logout-btn" class="btn btn-sm btn-ghost">Sign out</button>
+        <button type="button" id="logout-btn" class="btn btn-sm btn-ghost" title="Sign out">Sign out</button>
       </div>
     </header>
 
@@ -791,15 +792,32 @@ function renderLibraryView(root) {
 
   const isSeriesDrilldown = state.selectedGroup?.type === 'series';
 
+  const activeFilterCount =
+    (state.filters.status !== 'all' ? 1 : 0) +
+    (state.filters.minRating > 0 ? 1 : 0) +
+    (!isTopLevelGroup && state.filters.sort !== 'title_asc' && state.filters.sort !== 'series_seq' ? 1 : 0) +
+    (isTopLevelGroup && state.groupSort !== 'name_asc' ? 1 : 0);
+
   root.innerHTML = `
     <div class="sub-toolbar">
-      <div class="sub-toolbar-group">
+      <div class="sub-toolbar-head">
         <div class="view-mode-tabs" role="tablist" aria-label="Library view mode">
           <button type="button" class="view-mode-btn ${state.libraryMode === 'books' ? 'active' : ''}" data-mode="books">Books</button>
           <button type="button" class="view-mode-btn ${state.libraryMode === 'authors' ? 'active' : ''}" data-mode="authors">Authors</button>
           <button type="button" class="view-mode-btn ${state.libraryMode === 'series' ? 'active' : ''}" data-mode="series">Series</button>
         </div>
 
+        <button
+          type="button"
+          id="mobile-filter-toggle"
+          class="btn btn-sm mobile-filter-toggle ${state.mobileFiltersOpen || activeFilterCount > 0 ? 'active' : ''}"
+          aria-expanded="${state.mobileFiltersOpen ? 'true' : 'false'}"
+        >
+          Filters${activeFilterCount > 0 ? ` (${activeFilterCount})` : ''} ${state.mobileFiltersOpen ? '▴' : '▾'}
+        </button>
+      </div>
+
+      <div class="sub-toolbar-collapsible ${state.mobileFiltersOpen ? 'open' : ''}">
         <div class="filter-pills">
           ${filterOptions
             .map(
@@ -808,43 +826,43 @@ function renderLibraryView(root) {
             )
             .join('')}
         </div>
-      </div>
 
-      <div class="sub-toolbar-group">
-        <select id="lib-min-rating" class="select toolbar-select" aria-label="Minimum rating">
-          <option value="0" ${state.filters.minRating === 0 ? 'selected' : ''}>Any Rating</option>
-          <option value="5" ${state.filters.minRating === 5 ? 'selected' : ''}>★ 5.0 only</option>
-          <option value="4.5" ${state.filters.minRating === 4.5 ? 'selected' : ''}>★ 4.5+</option>
-          <option value="4" ${state.filters.minRating === 4 ? 'selected' : ''}>★ 4.0+</option>
-          <option value="3" ${state.filters.minRating === 3 ? 'selected' : ''}>★ 3.0+</option>
-        </select>
+        <div class="sub-toolbar-group sub-toolbar-selects">
+          <select id="lib-min-rating" class="select toolbar-select" aria-label="Minimum rating">
+            <option value="0" ${state.filters.minRating === 0 ? 'selected' : ''}>Any Rating</option>
+            <option value="5" ${state.filters.minRating === 5 ? 'selected' : ''}>★ 5.0 only</option>
+            <option value="4.5" ${state.filters.minRating === 4.5 ? 'selected' : ''}>★ 4.5+</option>
+            <option value="4" ${state.filters.minRating === 4 ? 'selected' : ''}>★ 4.0+</option>
+            <option value="3" ${state.filters.minRating === 3 ? 'selected' : ''}>★ 3.0+</option>
+          </select>
 
-        ${
-          isTopLevelGroup
-            ? `
-          <select id="lib-group-sort" class="select toolbar-select" aria-label="Sort ${state.libraryMode}">
-            <option value="name_asc" ${state.groupSort === 'name_asc' ? 'selected' : ''}>Sort: Name (A–Z)</option>
-            <option value="count_desc" ${state.groupSort === 'count_desc' ? 'selected' : ''}>Sort: Most Books</option>
-            <option value="finished_desc" ${state.groupSort === 'finished_desc' ? 'selected' : ''}>Sort: Most Finished</option>
-            <option value="rating_desc" ${state.groupSort === 'rating_desc' ? 'selected' : ''}>Sort: Highest Rated</option>
-            <option value="added_desc" ${state.groupSort === 'added_desc' ? 'selected' : ''}>Sort: Recently Added</option>
-          </select>
-        `
-            : `
-          <select id="lib-sort" class="select toolbar-select" aria-label="Sort books">
-            ${isSeriesDrilldown ? `<option value="series_seq" ${state.filters.sort === 'series_seq' ? 'selected' : ''}>Sort: Series Order</option>` : ''}
-            <option value="title_asc" ${state.filters.sort === 'title_asc' ? 'selected' : ''}>Sort: Title (A–Z)</option>
-            <option value="author_asc" ${state.filters.sort === 'author_asc' ? 'selected' : ''}>Sort: Author (A–Z)</option>
-            <option value="added_desc" ${state.filters.sort === 'added_desc' ? 'selected' : ''}>Sort: Recently Added</option>
-            <option value="last_played_desc" ${state.filters.sort === 'last_played_desc' ? 'selected' : ''}>Sort: Recently Played</option>
-            <option value="my_rating_desc" ${state.filters.sort === 'my_rating_desc' ? 'selected' : ''}>Sort: My Rating</option>
-            <option value="avg_rating_desc" ${state.filters.sort === 'avg_rating_desc' ? 'selected' : ''}>Sort: Household Avg</option>
-            <option value="finished_desc" ${state.filters.sort === 'finished_desc' ? 'selected' : ''}>Sort: Recently Finished</option>
-            <option value="progress_desc" ${state.filters.sort === 'progress_desc' ? 'selected' : ''}>Sort: Progress</option>
-            <option value="duration_desc" ${state.filters.sort === 'duration_desc' ? 'selected' : ''}>Sort: Duration</option>
-          </select>
-        `
-        }
+          ${
+            isTopLevelGroup
+              ? `
+            <select id="lib-group-sort" class="select toolbar-select" aria-label="Sort ${state.libraryMode}">
+              <option value="name_asc" ${state.groupSort === 'name_asc' ? 'selected' : ''}>Sort: Name (A–Z)</option>
+              <option value="count_desc" ${state.groupSort === 'count_desc' ? 'selected' : ''}>Sort: Most Books</option>
+              <option value="finished_desc" ${state.groupSort === 'finished_desc' ? 'selected' : ''}>Sort: Most Finished</option>
+              <option value="rating_desc" ${state.groupSort === 'rating_desc' ? 'selected' : ''}>Sort: Highest Rated</option>
+              <option value="added_desc" ${state.groupSort === 'added_desc' ? 'selected' : ''}>Sort: Recently Added</option>
+            </select>
+          `
+              : `
+            <select id="lib-sort" class="select toolbar-select" aria-label="Sort books">
+              ${isSeriesDrilldown ? `<option value="series_seq" ${state.filters.sort === 'series_seq' ? 'selected' : ''}>Sort: Series Order</option>` : ''}
+              <option value="title_asc" ${state.filters.sort === 'title_asc' ? 'selected' : ''}>Sort: Title (A–Z)</option>
+              <option value="author_asc" ${state.filters.sort === 'author_asc' ? 'selected' : ''}>Sort: Author (A–Z)</option>
+              <option value="added_desc" ${state.filters.sort === 'added_desc' ? 'selected' : ''}>Sort: Recently Added</option>
+              <option value="last_played_desc" ${state.filters.sort === 'last_played_desc' ? 'selected' : ''}>Sort: Recently Played</option>
+              <option value="my_rating_desc" ${state.filters.sort === 'my_rating_desc' ? 'selected' : ''}>Sort: My Rating</option>
+              <option value="avg_rating_desc" ${state.filters.sort === 'avg_rating_desc' ? 'selected' : ''}>Sort: Household Avg</option>
+              <option value="finished_desc" ${state.filters.sort === 'finished_desc' ? 'selected' : ''}>Sort: Recently Finished</option>
+              <option value="progress_desc" ${state.filters.sort === 'progress_desc' ? 'selected' : ''}>Sort: Progress</option>
+              <option value="duration_desc" ${state.filters.sort === 'duration_desc' ? 'selected' : ''}>Sort: Duration</option>
+            </select>
+          `
+          }
+        </div>
       </div>
     </div>
 
@@ -854,6 +872,11 @@ function renderLibraryView(root) {
       <div id="lib-grid-container"></div>
     </div>
   `;
+
+  root.querySelector('#mobile-filter-toggle')?.addEventListener('click', () => {
+    state.mobileFiltersOpen = !state.mobileFiltersOpen;
+    renderLibraryView(root);
+  });
 
   root.querySelectorAll('.view-mode-btn').forEach((btn) => {
     btn.addEventListener('click', () => {

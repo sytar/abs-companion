@@ -1485,23 +1485,74 @@ button, input, select, textarea {
   border-left-color: var(--green-bright);
 }
 
+/* Desktop defaults for collapsible toolbar */
+.sub-toolbar-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sub-toolbar-collapsible {
+  display: contents;
+}
+
+.mobile-filter-toggle {
+  display: none;
+}
+
 @media (max-width: 820px) {
   :root {
     --rail-w: 0px;
   }
+  .hide-mobile {
+    display: none !important;
+  }
+  .appbar-brand-text {
+    display: none;
+  }
   .abs-appbar {
     height: auto;
-    min-height: var(--topbar-h);
+    min-height: 0;
     flex-wrap: wrap;
-    padding: 8px 12px;
+    padding: 6px 10px 8px;
+    gap: 6px 8px;
+    align-items: center;
+  }
+  .appbar-left {
+    gap: 8px;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .appbar-logo {
+    width: 28px;
+    height: 28px;
+  }
+  .library-select {
+    min-width: 0;
+    max-width: 170px;
+    padding: 4px 26px 4px 8px;
+    font-size: 0.84rem;
+  }
+  .appbar-right {
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .appbar-right .btn-sm {
+    padding: 4px 8px;
+    font-size: 0.8rem;
   }
   .appbar-search {
     order: 3;
     flex: 1 1 100%;
     max-width: none;
   }
+  .appbar-search .input {
+    padding-top: 6px;
+    padding-bottom: 6px;
+    font-size: 0.86rem;
+  }
   .abs-shell {
-    padding-top: 108px;
+    padding-top: 90px;
     padding-bottom: 64px;
   }
   .abs-rail {
@@ -1535,9 +1586,64 @@ button, input, select, textarea {
   }
   .sub-toolbar {
     position: static;
+    flex-direction: column;
+    align-items: stretch;
+    padding: 8px 12px;
+    gap: 8px;
+  }
+  .sub-toolbar-head {
+    justify-content: space-between;
+    width: 100%;
+  }
+  .mobile-filter-toggle {
+    display: inline-flex;
+    flex-shrink: 0;
+    padding: 5px 10px;
+    font-size: 0.8rem;
+  }
+  .mobile-filter-toggle.active {
+    border-color: var(--accent);
+    color: var(--gold);
+    background: var(--gold-dim);
+  }
+  .sub-toolbar-collapsible {
+    display: none;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+  }
+  .sub-toolbar-collapsible.open {
+    display: flex;
+  }
+  .sub-toolbar-collapsible .filter-pills {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+  .sub-toolbar-collapsible .filter-pills::-webkit-scrollbar {
+    display: none;
+  }
+  .sub-toolbar-collapsible .filter-pills .pill {
+    flex-shrink: 0;
+    padding: 5px 10px;
+    font-size: 0.8rem;
+  }
+  .sub-toolbar-selects {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    width: 100%;
+  }
+  .sub-toolbar-selects .toolbar-select {
+    width: 100%;
+    min-width: 0;
+    font-size: 0.82rem;
+    padding: 6px 24px 6px 8px;
   }
   .page-pad {
-    padding: 14px;
+    padding: 10px 12px 14px;
   }
   .modal-hero {
     grid-template-columns: 1fr;

@@ -1053,6 +1053,243 @@ export function createApp({
     })
   );
 
+  // Export current user's preferences as JSON
+  app.get(
+    '/api/settings/export',
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const userRow = db.getUser(req.session.userId);
+      res.json({
+        format: 'abs-companion-settings',
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        username: req.session.username,
+        settings: {
+          tagSyncMode: userRow?.tag_sync_mode || 'off',
+          externalLinks: db.getUserExternalLinks(req.session.userId)
+        }
+      });
+    })
+  );
+
+  // Import preferences JSON for current user
+  app.post(
+    '/api/settings/import',
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const payload = req.body?.settings && typeof req.body.settings === 'object'
+        ? req.body.settings
+        : req.body;
+      if (!payload || typeof payload !== 'object') {
+        return res.status(400).json({ error: 'Invalid settings JSON payload' });
+      }
+
+      const warnings = [];
+      let externalLinks = db.getUserExternalLinks(req.session.userId);
+      let tagSyncMode = db.getUser(req.session.userId)?.tag_sync_mode || 'off';
+
+      if (payload.externalLinks && typeof payload.externalLinks === 'object') {
+        externalLinks = db.updateUserExternalLinks(req.session.userId, payload.externalLinks);
+      }
+
+      if (payload.tagSyncMode !== undefined) {
+        if (!VALID_TAG_SYNC_MODES.includes(payload.tagSyncMode)) {
+          warnings.push(`Ignored invalid tagSyncMode "${payload.tagSyncMode}"`);
+        } else if (payload.tagSyncMode !== 'off' && !canUpdateAbsItems(req.session)) {
+          warnings.push('Kept tagSyncMode as "off" because this ABS account cannot update item tags');
+        } else {
+          const updated = db.updateUserTagSync(req.session.userId, payload.tagSyncMode);
+          tagSyncMode = updated.tag_sync_mode;
+        }
+      }
+
+      res.json({
+        ok: true,
+        tagSyncMode,
+        externalLinks,
+        warnings
+      });
+    })
+  );
+
+  // Export current user's ratings & written notes (optionally labeled for sharing)
+  app.get(
+    '/api/export/ratings',
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const includePrivate = req.query.includePrivate === 'true';
+      const labelParam = req.query.label;
+      const authorLabel =
+        labelParam === undefined
+          ? req.session.username
+          : String(labelParam || '').trim() || null;
+
+      const ratings = db.getAllUserRatings(req.session.userId);
+      const bookCacheMap = new Map(db.getAllBookCache().map((b) => [b.item_id, b]));
+
+      const entries = [];
+      for (const r of ratings) {
+        const isPriv = Boolean(r.is_private);
+        if (isPriv && !includePrivate && r.rating === null) continue;
+        const book = bookCacheMap.get(r.item_id);
+        const review = isPriv && !includePrivate ? '' : (r.review || '');
+        if (r.rating === null && !review) continue;
+        entries.push({
+          itemId: r.item_id,
+          title: book?.title || '',
+          author: book?.author || '',
+          series: book?.series || '',
+          rating: r.rating,
+          review,
+          isPrivate: isPriv && includePrivate,
+          updatedAt: r.updated_at
+        });
+      }
+
+      res.json({
+        format: 'abs-companion-ratings',
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        authorLabel,
+        includePrivate,
+        entries
+      });
+    })
+  );
+
+  // Import ratings & notes (either into current user's account or as shared notes labeled with an author name)
+  app.post(
+    '/api/import/ratings',
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const rawData = req.body?.data && typeof req.body.data === 'object' ? req.body.data : req.body;
+      const entries = Array.isArray(rawData?.entries) ? rawData.entries : null;
+      if (!entries) {
+        return res.status(400).json({ error: 'Invalid ratings export file (missing entries array)' });
+      }
+
+      const mode = req.body?.mode === 'shared' ? 'shared' : 'self';
+      const overwrite = req.body?.overwrite !== false;
+
+      let targetUserId = req.session.userId;
+      let targetLabel = req.session.username;
+      if (mode === 'shared') {
+        const requestedLabel = String(req.body?.sharedLabel || rawData?.authorLabel || '').trim();
+        if (!requestedLabel) {
+          return res.status(400).json({
+            error: 'Please provide an author label when importing as shared notes'
+          });
+        }
+        const sharedUser = db.upsertSharedAuthor(requestedLabel);
+        targetUserId = sharedUser.id;
+        targetLabel = sharedUser.username;
+      }
+
+      // Build cross-server matching index from cached books + live ABS libraries
+      const byId = new Set();
+      const byTitleAuthor = new Map();
+      const byTitleOnly = new Map();
+      const norm = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+      const indexBook = (id, title, author) => {
+        if (!id) return;
+        byId.add(id);
+        const nt = norm(title);
+        const na = norm(author);
+        if (nt && na) byTitleAuthor.set(`${nt}::${na}`, id);
+        if (nt) {
+          if (!byTitleOnly.has(nt)) byTitleOnly.set(nt, id);
+          else if (byTitleOnly.get(nt) !== id) byTitleOnly.set(nt, null); // ambiguous title
+        }
+      };
+
+      for (const b of db.getAllBookCache()) {
+        indexBook(b.item_id, b.title, b.author);
+      }
+
+      try {
+        const client = getAbsClient();
+        const libs = await client.getLibraries(req.session.absToken);
+        for (const lib of libs) {
+          const items = await client.getLibraryItems(req.session.absToken, lib.id);
+          db.upsertBookCacheBatch(items);
+          for (const item of items) {
+            indexBook(item.id, item.title, item.author);
+          }
+        }
+      } catch {
+        // Fall back to book_cache index if live ABS library fetch fails
+      }
+
+      let imported = 0;
+      let skipped = 0;
+      let unmatched = 0;
+
+      for (const entry of entries) {
+        if (!entry || typeof entry !== 'object') {
+          skipped += 1;
+          continue;
+        }
+        let resolvedItemId = null;
+        if (entry.itemId && byId.has(String(entry.itemId))) {
+          resolvedItemId = String(entry.itemId);
+        } else {
+          const nt = norm(entry.title);
+          const na = norm(entry.author);
+          if (nt && na && byTitleAuthor.has(`${nt}::${na}`)) {
+            resolvedItemId = byTitleAuthor.get(`${nt}::${na}`);
+          } else if (nt && byTitleOnly.get(nt)) {
+            resolvedItemId = byTitleOnly.get(nt);
+          }
+        }
+
+        if (!resolvedItemId) {
+          unmatched += 1;
+          continue;
+        }
+
+        const ratingVal =
+          entry.rating === null || entry.rating === undefined || entry.rating === ''
+            ? null
+            : Number(entry.rating);
+        if (ratingVal !== null && !isValidHalfStar(ratingVal)) {
+          skipped += 1;
+          continue;
+        }
+
+        const reviewVal = typeof entry.review === 'string' ? entry.review.trim() : '';
+        if (ratingVal === null && !reviewVal) {
+          skipped += 1;
+          continue;
+        }
+
+        const existing = db.getUserRating(targetUserId, resolvedItemId);
+        if (existing && !overwrite) {
+          skipped += 1;
+          continue;
+        }
+
+        db.saveRating({
+          userId: targetUserId,
+          itemId: resolvedItemId,
+          rating: ratingVal,
+          review: reviewVal,
+          isPrivate: mode === 'shared' ? false : Boolean(entry.isPrivate)
+        });
+        imported += 1;
+      }
+
+      res.json({
+        ok: true,
+        mode,
+        label: targetLabel,
+        imported,
+        skipped,
+        unmatched
+      });
+    })
+  );
+
   // Serve static frontend
   app.use(express.static(PUBLIC_DIR));
 

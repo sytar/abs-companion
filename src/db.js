@@ -189,6 +189,9 @@ export function createDatabase(dataDir) {
       WHERE user_id = ?
       GROUP BY item_id
     `),
+    getAllUserListens: db.prepare(`
+      SELECT * FROM listens WHERE user_id = ? ORDER BY finished_at DESC
+    `),
 
     upsertBookCache: db.prepare(`
       INSERT INTO book_cache (item_id, library_id, title, author, narrator, series, duration, updated_at)
@@ -768,6 +771,25 @@ export function createDatabase(dataDir) {
       this.setAppSetting('abs_url', cleanUrl);
       this.setAppSetting('abs_public_url', cleanPublic);
       return { absUrl: cleanUrl, absPublicUrl: cleanPublic };
+    },
+
+    getAllUserListens(userId) {
+      return stmts.getAllUserListens.all(String(userId));
+    },
+
+    getAllBookCache() {
+      return stmts.getAllBookCache.all();
+    },
+
+    upsertSharedAuthor(label) {
+      const clean = String(label || '').trim().slice(0, 64) || 'Shared Notes';
+      const slug = clean
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'shared';
+      const id = `shared:${slug}`;
+      stmts.upsertUser.run(id, clean, 'shared', Date.now());
+      return stmts.getUser.get(id);
     }
   };
 }

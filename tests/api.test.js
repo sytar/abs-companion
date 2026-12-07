@@ -322,6 +322,48 @@ test('end-to-end multi-user companion API workflow', async () => {
     assert.equal(manifestRes.status, 200);
     const swRes = await fetch(`${baseUrl}/sw.js`);
     assert.equal(swRes.status, 200);
+
+    // 11. Settings export/import & labeled ratings/notes export + cross-server shared import
+    const expSettings = await alice('/api/settings/export');
+    assert.equal(expSettings.status, 200);
+    assert.equal(expSettings.data.format, 'abs-companion-settings');
+
+    const impSettings = await bob('/api/settings/import', {
+      method: 'POST',
+      body: {
+        settings: {
+          externalLinks: { abs: true, audible: false, goodreads: true },
+          tagSyncMode: 'simple' // bob lacks update perm -> should warn & stay off
+        }
+      }
+    });
+    assert.equal(impSettings.status, 200);
+    assert.equal(impSettings.data.externalLinks.audible, false);
+    assert.equal(impSettings.data.tagSyncMode, 'off');
+    assert.ok(impSettings.data.warnings.length >= 1);
+
+    const expRatings = await alice('/api/export/ratings?label=AliceReviews&includePrivate=false');
+    assert.equal(expRatings.status, 200);
+    assert.equal(expRatings.data.authorLabel, 'AliceReviews');
+    assert.ok(expRatings.data.entries.length >= 1);
+
+    // Simulate importing on another server where itemId differs, matching by title + author
+    const crossServerPayload = {
+      ...expRatings.data,
+      entries: expRatings.data.entries.map((e) => ({ ...e, itemId: 'other_server_id' }))
+    };
+    const impShared = await bob('/api/import/ratings', {
+      method: 'POST',
+      body: { data: crossServerPayload, mode: 'shared' }
+    });
+    assert.equal(impShared.status, 200);
+    assert.equal(impShared.data.label, 'AliceReviews');
+    assert.ok(impShared.data.imported >= 1);
+
+    const hailMaryWithShared = await bob('/api/items/li_hailmary');
+    assert.ok(
+      hailMaryWithShared.data.householdRatings.some((r) => r.username === 'AliceReviews' && r.userId === 'shared:alicereviews')
+    );
   } finally {
     await new Promise((resolve) => server.close(resolve));
     db.close();

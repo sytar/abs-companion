@@ -314,7 +314,7 @@ function renderLogin(errorMessage = '') {
         <div class="login-card">
           <h1 class="login-title">${escapeHtml(state.appTitle)}</h1>
           <p class="login-subtitle">
-            Sign in with your Audiobookshelf account to track listens, half-star ratings, and household reviews.
+            Sign in with your Audiobookshelf account to track listens, half-star ratings, and shared reviews.
           </p>
 
           <div class="login-tabs">
@@ -783,7 +783,7 @@ function renderLibraryView(root) {
     ['unfinished', 'Unfinished'],
     ['rated_me', 'Rated by Me'],
     ['unrated', 'Unrated'],
-    ['household_rated', 'Household Rated']
+    ['household_rated', 'Community Rated']
   ];
 
   const isTopLevelGroup =
@@ -855,7 +855,7 @@ function renderLibraryView(root) {
               <option value="added_desc" ${state.filters.sort === 'added_desc' ? 'selected' : ''}>Sort: Recently Added</option>
               <option value="last_played_desc" ${state.filters.sort === 'last_played_desc' ? 'selected' : ''}>Sort: Recently Played</option>
               <option value="my_rating_desc" ${state.filters.sort === 'my_rating_desc' ? 'selected' : ''}>Sort: My Rating</option>
-              <option value="avg_rating_desc" ${state.filters.sort === 'avg_rating_desc' ? 'selected' : ''}>Sort: Household Avg</option>
+              <option value="avg_rating_desc" ${state.filters.sort === 'avg_rating_desc' ? 'selected' : ''}>Sort: Community Avg</option>
               <option value="finished_desc" ${state.filters.sort === 'finished_desc' ? 'selected' : ''}>Sort: Recently Finished</option>
               <option value="progress_desc" ${state.filters.sort === 'progress_desc' ? 'selected' : ''}>Sort: Progress</option>
               <option value="duration_desc" ${state.filters.sort === 'duration_desc' ? 'selected' : ''}>Sort: Duration</option>
@@ -1165,11 +1165,11 @@ function paintLibraryContent() {
         <div class="book-author" title="${escapeHtml(item.author)}">${escapeHtml(item.author)}</div>
         <div class="book-meta-row">
           <span>${formatDuration(item.duration)}</span>
-          <span class="household-avg-chip" title="Household average rating">
+          <span class="household-avg-chip" title="Community average rating">
             ${
               item.household?.ratingCount > 0
                 ? `Avg <strong>★ ${formatRatingNumber(item.household.avgRating)}</strong> (${item.household.ratingCount})`
-                : 'No household avg'
+                : 'No community avg'
             }
           </span>
         </div>
@@ -1294,7 +1294,7 @@ function renderActivityView(root) {
     <div class="page-pad">
       <div class="section-header-bar">
         <div>
-          <h2 style="margin:0; font-size:1.25rem;">Listen Log &amp; Household Reviews</h2>
+          <h2 style="margin:0; font-size:1.25rem;">Listen Log &amp; Reviews</h2>
           <div class="muted">Recent ratings, written notes, and completed listens across Audiobookshelf</div>
         </div>
         <div class="filter-pills">
@@ -1379,7 +1379,7 @@ function renderStatsView(root) {
         <div class="sub-toolbar-group">
           <div class="filter-pills">
             <button type="button" class="pill ${state.statsScope === 'me' ? 'active' : ''}" data-scope="me">My Stats</button>
-            <button type="button" class="pill ${state.statsScope === 'household' ? 'active' : ''}" data-scope="household">Household</button>
+            <button type="button" class="pill ${state.statsScope === 'household' ? 'active' : ''}" data-scope="household">Everyone</button>
           </div>
           <select id="stats-year-select" class="select toolbar-select" style="min-width:120px;">
             <option value="all" ${state.statsYear === 'all' ? 'selected' : ''}>All Time</option>
@@ -1474,11 +1474,11 @@ function renderStatsView(root) {
         </div>
 
         <div class="panel-card">
-          <h3>${state.statsScope === 'household' ? 'Household Members' : 'Most Re-Listened Books'}</h3>
+          <h3>${state.statsScope === 'household' ? 'Community Members' : 'Most Re-Listened Books'}</h3>
           ${
             state.statsScope === 'household'
               ? s.members.length === 0
-                ? `<p class="muted">No household activity recorded for this period yet.</p>`
+                ? `<p class="muted">No community activity recorded for this period yet.</p>`
                 : s.members
                     .map(
                       (m) => `
@@ -1555,12 +1555,12 @@ function renderSettingsView(root) {
     {
       value: 'per_user',
       title: `Per-user tags (e.g. ${state.user.username.toLowerCase()}:5-stars)`,
-      desc: 'Best for multi-user households — each person gets their own prefixed star tag without overwriting others.'
+      desc: 'Best for multi-user servers — each person gets their own prefixed star tag without overwriting others.'
     },
     {
       value: 'average',
-      title: 'Household average tags (e.g. avg-4.5-stars)',
-      desc: 'Writes the rounded household average rating as a single tag on each rated book.'
+      title: 'Community average tags (e.g. avg-4.5-stars)',
+      desc: 'Writes the rounded community average rating as a single tag on each rated book.'
     }
   ];
 
@@ -1569,7 +1569,7 @@ function renderSettingsView(root) {
       <div class="section-header-bar">
         <div>
           <h2 style="margin:0; font-size:1.25rem;">Settings</h2>
-          <div class="muted">Configure quick-open links, optional Audiobookshelf tag syncing, and household accounts</div>
+          <div class="muted">Configure quick-open links, backup/share exports, ABS tag syncing, and server connection</div>
         </div>
       </div>
 
@@ -1639,7 +1639,69 @@ function renderSettingsView(root) {
         </div>
 
         <div class="panel-card">
-          <h3>Connection &amp; Household</h3>
+          <h3>Backup, Export &amp; Share</h3>
+
+          <div class="form-group">
+            <label>App Settings (Quick Open, Tag Sync, Playback Speed)</label>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:6px;">
+              <button type="button" id="export-settings-btn" class="btn btn-sm">⬇ Export Settings (.json)</button>
+              <button type="button" id="import-settings-btn" class="btn btn-sm">⬆ Import Settings (.json)</button>
+              <input type="file" id="import-settings-file" accept=".json,application/json" class="hidden" />
+            </div>
+            <div id="settings-transfer-status" class="muted" style="margin-top:6px; font-size:0.82rem;"></div>
+          </div>
+
+          <div class="form-group" style="margin-top:14px; padding-top:14px; border-top:1px solid var(--border);">
+            <label>Export Ratings &amp; Notes</label>
+            <p class="muted" style="margin:4px 0 8px; font-size:0.82rem;">
+              Export your ratings and written notes as JSON for backup or to share with friends on another ABS Companion server.
+            </p>
+            <label class="checkbox-label" style="margin-bottom:8px;">
+              <input type="checkbox" id="export-label-toggle" checked />
+              Label exported notes as mine (so others see who wrote them)
+            </label>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:8px;">
+              <input
+                type="text"
+                id="export-author-label"
+                class="input"
+                style="max-width:240px;"
+                value="${escapeHtml(state.user.username)}"
+                placeholder="Your display name"
+              />
+              <label class="checkbox-label">
+                <input type="checkbox" id="export-include-private" />
+                Include private notes
+              </label>
+            </div>
+            <button type="button" id="export-ratings-btn" class="btn btn-sm btn-primary">⬇ Export Ratings &amp; Notes (.json)</button>
+          </div>
+
+          <div class="form-group" style="margin-top:14px; padding-top:14px; border-top:1px solid var(--border);">
+            <label>Import Ratings &amp; Notes</label>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:6px;">
+              <select id="import-ratings-mode" class="select" style="max-width:300px;">
+                <option value="shared">Import as shared notes (labeled by author)</option>
+                <option value="self">Restore into my own ratings &amp; notes</option>
+              </select>
+              <input
+                type="text"
+                id="import-shared-label"
+                class="input"
+                style="max-width:200px;"
+                placeholder="Label override (optional)"
+              />
+            </div>
+            <div style="margin-top:8px;">
+              <button type="button" id="import-ratings-btn" class="btn btn-sm">⬆ Import Ratings &amp; Notes (.json)</button>
+              <input type="file" id="import-ratings-file" accept=".json,application/json" class="hidden" />
+            </div>
+            <div id="ratings-transfer-status" class="muted" style="margin-top:6px; font-size:0.82rem;"></div>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <h3>Connection &amp; Users</h3>
           <div class="form-group">
             <label>Audiobookshelf Web Interface</label>
             <div>
@@ -1670,7 +1732,7 @@ function renderSettingsView(root) {
           }
 
           <div class="form-group">
-            <label>Signed-in Household Accounts (${s.householdUsers.length})</label>
+            <label>Accounts &amp; Shared Note Authors (${s.householdUsers.length})</label>
             <div class="tag-list">
               ${s.householdUsers
                 .map(
@@ -1806,6 +1868,126 @@ function renderSettingsView(root) {
       }
     });
   }
+
+  // Backup, Export & Share handlers
+  function downloadJsonFile(obj, filename) {
+    const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  const settingsStatus = root.querySelector('#settings-transfer-status');
+  const ratingsStatus = root.querySelector('#ratings-transfer-status');
+  const labelToggle = root.querySelector('#export-label-toggle');
+  const authorLabelInput = root.querySelector('#export-author-label');
+  const importModeSelect = root.querySelector('#import-ratings-mode');
+  const importLabelInput = root.querySelector('#import-shared-label');
+
+  labelToggle?.addEventListener('change', () => {
+    if (authorLabelInput) authorLabelInput.disabled = !labelToggle.checked;
+  });
+
+  importModeSelect?.addEventListener('change', () => {
+    if (importLabelInput) {
+      importLabelInput.style.display = importModeSelect.value === 'shared' ? '' : 'none';
+    }
+  });
+
+  root.querySelector('#export-settings-btn')?.addEventListener('click', async () => {
+    try {
+      const data = await apiFetch('/api/settings/export');
+      const savedSpeed = Number(localStorage.getItem('abs_companion_speed') || 1);
+      data.settings.playbackSpeed = Number.isFinite(savedSpeed) ? savedSpeed : 1;
+      const slug = (state.user?.username || 'user').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      downloadJsonFile(data, `abs-companion-settings-${slug}.json`);
+      showToast('Settings exported', 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  const importSettingsFile = root.querySelector('#import-settings-file');
+  root.querySelector('#import-settings-btn')?.addEventListener('click', () => {
+    importSettingsFile?.click();
+  });
+  importSettingsFile?.addEventListener('change', async () => {
+    const file = importSettingsFile.files?.[0];
+    importSettingsFile.value = '';
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      const resp = await apiFetch('/api/settings/import', { method: 'POST', body: parsed });
+      const spd = Number(parsed?.settings?.playbackSpeed);
+      if (Number.isFinite(spd) && spd >= 0.5 && spd <= 3) {
+        localStorage.setItem('abs_companion_speed', String(spd));
+      }
+      state.settingsData.tagSyncMode = resp.tagSyncMode;
+      state.settingsData.externalLinks = resp.externalLinks;
+      if (state.user) state.user.externalLinks = resp.externalLinks;
+      if (settingsStatus) {
+        settingsStatus.textContent = resp.warnings?.length
+          ? `Imported with note: ${resp.warnings.join(' ')}`
+          : 'Settings imported successfully.';
+      }
+      showToast('Settings imported!', 'success');
+      renderSettingsView(root);
+    } catch (err) {
+      showToast(`Import failed: ${err.message}`, 'error');
+    }
+  });
+
+  root.querySelector('#export-ratings-btn')?.addEventListener('click', async () => {
+    try {
+      const includePrivate = Boolean(root.querySelector('#export-include-private')?.checked);
+      const useLabel = Boolean(labelToggle?.checked);
+      const label = useLabel ? (authorLabelInput?.value.trim() || state.user?.username || '') : '';
+      const params = new URLSearchParams({
+        includePrivate: includePrivate ? 'true' : 'false',
+        label
+      });
+      const data = await apiFetch(`/api/export/ratings?${params.toString()}`);
+      const slug = (label || state.user?.username || 'notes').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      downloadJsonFile(data, `abs-companion-ratings-${slug}.json`);
+      if (ratingsStatus) {
+        ratingsStatus.textContent = `Exported ${data.entries.length} book rating/note(s)${data.authorLabel ? ` labeled as "${data.authorLabel}"` : ''}.`;
+      }
+      showToast(`Exported ${data.entries.length} ratings & notes`, 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  const importRatingsFile = root.querySelector('#import-ratings-file');
+  root.querySelector('#import-ratings-btn')?.addEventListener('click', () => {
+    importRatingsFile?.click();
+  });
+  importRatingsFile?.addEventListener('change', async () => {
+    const file = importRatingsFile.files?.[0];
+    importRatingsFile.value = '';
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      const mode = importModeSelect?.value || 'shared';
+      const sharedLabel = importLabelInput?.value.trim() || parsed?.authorLabel || '';
+      const resp = await apiFetch('/api/import/ratings', {
+        method: 'POST',
+        body: { data: parsed, mode, sharedLabel }
+      });
+      if (ratingsStatus) {
+        ratingsStatus.textContent = `Imported ${resp.imported} book(s) as "${resp.label}" (${resp.skipped} skipped, ${resp.unmatched} not found in library).`;
+      }
+      showToast(`Imported ${resp.imported} rating/note(s) from "${resp.label}"`, 'success');
+      await loadSettings();
+    } catch (err) {
+      showToast(`Import failed: ${err.message}`, 'error');
+    }
+  });
 }
 
 boot();

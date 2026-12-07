@@ -237,19 +237,19 @@ export function openBookModal({ itemId, absPublicUrl = '', externalLinks = {}, o
 
       <div class="modal-section">
         <h3>
-          <span>Household Ratings &amp; Activity</span>
+          <span>Community Ratings &amp; Notes</span>
           <span class="household-avg-chip">
             ${
               household.ratingCount > 0
                 ? `Avg: <strong>★ ${formatRatingNumber(household.avgRating)}</strong> (${household.ratingCount} rating${household.ratingCount === 1 ? '' : 's'})`
-                : 'No household ratings yet'
+                : 'No community ratings yet'
             }
           </span>
         </h3>
         <div id="modal-household-reviews">
           ${
             householdRatings.length === 0
-              ? `<p class="muted" style="margin:0;">Be the first in your household to rate this audiobook!</p>`
+              ? `<p class="muted" style="margin:0;">Be the first to rate or leave a note on this audiobook!</p>`
               : householdRatings
                   .map(
                     (r) => `
@@ -258,6 +258,7 @@ export function openBookModal({ itemId, absPublicUrl = '', externalLinks = {}, o
                     <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                       <strong>${escapeHtml(r.username)}</strong>
                       ${r.isOwn ? '<span class="tag-chip">You</span>' : ''}
+                      ${String(r.userId || '').startsWith('shared:') ? '<span class="tag-chip">Shared notes</span>' : ''}
                       ${r.rating !== null ? `<span style="color:var(--gold); font-weight:700;">★ ${formatRatingNumber(r.rating)}</span>` : '<span class="muted">No stars</span>'}
                       <span class="muted">${formatDate(r.updatedAt)}</span>
                       ${r.isPrivate && r.isOwn ? '<span class="tag-chip">Private note</span>' : ''}

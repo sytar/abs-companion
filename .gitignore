@@ -7,7 +7,7 @@ node_modules/
 !.env.example
 
 # SQLite database & runtime data
-data/
+/data/
 *.db
 *.db-shm
 *.db-wal

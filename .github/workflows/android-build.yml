@@ -2,7 +2,7 @@ name: Build Android APK
 
 on:
   push:
-    branches: ["main", "feat/android-app"]
+    branches: ["main"]
     paths:
       - "android/**"
       - ".github/workflows/android-build.yml"
@@ -16,6 +16,8 @@ jobs:
   build-apk:
     name: Build Android APK
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -35,9 +37,19 @@ jobs:
         working-directory: android
         run: gradle assembleDebug --no-daemon --console=plain
 
+      - name: Copy APK with clean filename
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk abs-companion-android.apk
+
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: abs-companion-android-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: abs-companion-android.apk
           if-no-files-found: error
+
+      - name: Publish APK to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: abs-companion-android.apk

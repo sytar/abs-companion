@@ -6,13 +6,15 @@ A lightweight, multi-user companion web app that runs in Docker alongside your e
 
 - **Zero-Config Docker Setup:** Start the container with no required environment variables — on first open, enter your Audiobookshelf server URL right in the browser, test the connection, and sign in.
 - **Zero Changes to Audiobookshelf:** Connects directly to your existing ABS REST API (including subpath installs like `/audiobookshelf`).
-- **Multi-User via ABS Login:** Everyone signs in with their existing Audiobookshelf username & password (or an ABS API token for OIDC/SSO). Each user gets personal ratings, notes, and listen history, plus shared household averages and reviews.
-- **Half-Star Ratings (`0.5 – 5.0 ★`):** Rate books inline from the library grid or inside the book detail modal.
-- **Two-Way Finished Sync:** Reads your Audiobookshelf progress and finished status, and lets you mark books finished or unfinished back in Audiobookshelf.
+- **Built-in Audio Streaming & Driving Mode:** Stream audiobooks directly from Audiobookshelf (no files copied) with chapters, playback speed, sleep timer, progress sync, and a full-screen **Driving Mode** on mobile.
+- **Native Android App (with Offline Downloads):** Companion Android APK with smartwatch, Bluetooth car, and lock-screen controls (`Media3`), 1-tap offline book downloads, Driving Mode, and **Reconnect & Sync** for VPN users.
+- **Multi-User via ABS Login:** Everyone signs in with their existing Audiobookshelf username & password (or an ABS API token for OIDC/SSO). Each user gets personal ratings, notes, and listen history, plus shared community averages and reviews.
+- **Half-Star Ratings (`0.5 – 5.0 ★`):** Rate books inline from the library grid or inside the book detail view.
+- **Two-Way Finished Sync:** Reads your Audiobookshelf progress and finished status, and lets you mark books finished, unfinished, or reset progress back in Audiobookshelf.
 - **Flexible Library Browsing:** Browse by **Books**, **Authors**, or **Series** (ordered `#1, #2, #3…`), filter by status or rating, and sort by **Recently Played** (default for *In Progress*), **Recently Added**, title, author, or rating.
 - **Configurable Quick Open (`↗`):** Jump straight to any book in **Audiobookshelf**, **Audible**, or **Goodreads** (toggleable per user in Settings).
-- **Written Reviews & Private Notes:** Share reviews with your household or check **Keep private** for personal notes.
-- **Listen History & Stats:** Auto-logs finished books from ABS, supports manual re-listens/custom dates, and tracks personal & household stats (books finished, listening hours, rating distribution, monthly finishes, top-rated, and most re-listened).
+- **Written Reviews, Private Notes & Sharing:** Share reviews with other users, keep personal notes private, and export/import settings or labeled ratings & notes as JSON to share across servers.
+- **Listen History & Stats:** Auto-logs finished books from ABS, supports manual re-listens/custom dates, and tracks personal & community stats (books finished, listening hours, rating distribution, monthly finishes, top-rated, and most re-listened).
 - **Optional ABS Tag Sync:** Optionally write star ratings back to Audiobookshelf tags (`5-stars`, `alice:4.5-stars`, or `avg-4.5-stars`) while preserving all non-rating tags.
 
 ---
@@ -101,6 +103,25 @@ cd abs-companion
 # In docker-compose.yml, uncomment `build: .` and comment out `image:`
 docker compose up -d --build
 ```
+
+---
+
+## Android App
+
+A native Android companion app (Kotlin + Jetpack Compose + AndroidX Media3) is included in [`android/`](android/) and built automatically on every release.
+
+- **Direct APK Download:** Download **`abs-companion-android.apk`** from the [**Latest Release**](https://github.com/sytar/abs-companion/releases/latest) (no Play Store or GitHub sign-in required).
+- **Features:**
+  - Native background audio playback (`Media3`) with **smartwatch**, **Bluetooth car**, and **lock-screen** controls (`-15s` / `+30s`, play/pause, cover art, chapter info).
+  - Full-screen **Driving Mode** with oversized buttons and keep-screen-on.
+  - **1-tap Offline Downloads** — downloaded books play automatically from device storage with zero network/VPN required, and progress/ratings/notes sync back automatically once reconnected.
+  - **Reconnect & Sync** button in the top bar and menu for quick recovery when switching between Wi-Fi, cellular, and VPN.
+  - Smart per-tab sorting (**All** & **Offline** A–Z, **In Progress** by last listened, **Finished** by date finished, **Rated** by stars) — tap an active tab again to flip ascending/descending.
+
+### Installing on Android
+1. Download `abs-companion-android.apk` from [**Releases → Latest**](https://github.com/sytar/abs-companion/releases/latest) on your phone.
+2. Tap the downloaded `.apk` to install *(allow "Install unknown apps" once when prompted)*.
+3. Enter your ABS Companion Docker URL (e.g., `http://192.168.1.50:13379` over LAN or VPN) and sign in with your Audiobookshelf account.
 
 ---
 

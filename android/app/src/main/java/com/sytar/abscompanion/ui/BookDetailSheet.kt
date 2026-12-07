@@ -1,11 +1,13 @@
 package com.sytar.abscompanion.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -14,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
@@ -26,16 +29,14 @@ import androidx.compose.material.icons.filled.StarHalf
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,16 +63,15 @@ import com.sytar.abscompanion.ui.theme.AbsSurface2
 import com.sytar.abscompanion.ui.theme.AbsText
 import com.sytar.abscompanion.ui.theme.AbsTextMuted
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BookDetailSheet(
+fun BookDetailScreen(
     book: BookItemDto,
     detail: BookDetailResponse?,
     coverUri: String,
     isPlayingThis: Boolean,
     isDownloaded: Boolean,
     downloadFraction: Float?,
-    onDismiss: () -> Unit,
+    onBack: () -> Unit,
     onPlay: () -> Unit,
     onDownload: () -> Unit,
     onDeleteDownload: () -> Unit,
@@ -79,7 +79,8 @@ fun BookDetailSheet(
     onToggleFinished: (Boolean) -> Unit,
     onResetProgress: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    BackHandler(onBack = onBack)
+
     val initialRating = detail?.myRating?.rating ?: book.myRating?.rating
     val initialReview = detail?.myRating?.review ?: book.myRating?.review.orEmpty()
     val initialPrivate = detail?.myRating?.isPrivate ?: (book.myRating?.isPrivate == true)
@@ -95,19 +96,28 @@ fun BookDetailSheet(
         if (raw.isBlank()) "" else HtmlCompat.fromHtml(raw, HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim()
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = AbsSurface
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp)
-                .padding(bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
         ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Library", tint = AbsText)
+            }
+            Text(
+                text = "Back to Library",
+                color = AbsTextMuted,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.clickable { onBack() }
+            )
+        }
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 AsyncImage(
                     model = coverUri,
@@ -294,6 +304,6 @@ fun BookDetailSheet(
                     }
                 }
             }
-        }
+            Spacer(Modifier.height(16.dp))
     }
 }

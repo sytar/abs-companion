@@ -93,7 +93,7 @@ import com.sytar.abscompanion.data.LibraryDto
 import com.sytar.abscompanion.data.OfflineStore
 import com.sytar.abscompanion.data.PendingSyncAction
 import com.sytar.abscompanion.player.PlayerController
-import com.sytar.abscompanion.ui.BookDetailSheet
+import com.sytar.abscompanion.ui.BookDetailScreen
 import com.sytar.abscompanion.ui.DrivingModeScreen
 import com.sytar.abscompanion.ui.formatClock
 import com.sytar.abscompanion.ui.theme.AbsBg
@@ -490,48 +490,19 @@ private fun AbsCompanionRoot(
                     "${playerState.playbackSpeed}×"
                 }
 
-                Surface(color = AbsBgDark, shadowElevation = 12.dp) {
+                Surface(color = AbsBgDark, shadowElevation = 14.dp) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        // Row 1: Book Info + Prominent Driving Mode Button + Close
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(formatClock(barShownPos), color = AbsTextMuted, fontSize = 11.sp)
-                            Slider(
-                                value = barShownPos.toFloat().coerceIn(0f, playerState.duration.toFloat().coerceAtLeast(1f)),
-                                onValueChange = {
-                                    barDragging = true
-                                    barDragPos = it
-                                },
-                                onValueChangeFinished = {
-                                    barDragging = false
-                                    playerController.seekToGlobal(barDragPos.toDouble())
-                                },
-                                valueRange = 0f..playerState.duration.toFloat().coerceAtLeast(1f),
-                                colors = SliderDefaults.colors(
-                                    thumbColor = AbsGold,
-                                    activeTrackColor = AbsGold,
-                                    inactiveTrackColor = AbsSurface2
-                                ),
-                                modifier = Modifier.weight(1f).height(24.dp)
-                            )
-                            Text(
-                                "-${formatClock((playerState.duration - barShownPos).coerceAtLeast(0.0))}",
-                                color = AbsTextMuted,
-                                fontSize = 11.sp
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             if (!playerState.coverUri.isNullOrBlank()) {
                                 AsyncImage(
@@ -539,8 +510,8 @@ private fun AbsCompanionRoot(
                                     contentDescription = playerState.title,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(6.dp))
+                                        .size(46.dp)
+                                        .clip(RoundedCornerShape(8.dp))
                                         .background(AbsSurface2)
                                         .clickable {
                                             val match = books.firstOrNull { it.id == playerState.itemId }
@@ -559,51 +530,126 @@ private fun AbsCompanionRoot(
                                 Text(
                                     playerState.title,
                                     color = AbsText,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     if (playerState.loading) "Starting playback…" else playerState.currentChapterTitle.ifBlank { playerState.author },
-                                    color = AbsTextMuted,
-                                    fontSize = 11.sp,
+                                    color = AbsGold,
+                                    fontSize = 12.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            IconButton(onClick = { playerController.seekBy(-15.0) }, modifier = Modifier.size(34.dp)) {
-                                Icon(Icons.Default.Replay10, contentDescription = "Back 15s", tint = AbsText, modifier = Modifier.size(20.dp))
+                            Button(
+                                onClick = { drivingMode = true },
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF3E341D),
+                                    contentColor = AbsGold
+                                ),
+                                modifier = Modifier.height(44.dp)
+                            ) {
+                                Icon(Icons.Default.DirectionsCar, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Drive", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                             }
                             IconButton(
+                                onClick = { scope.launch { playerController.stopAndClose() } },
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Close player", tint = AbsTextMuted, modifier = Modifier.size(22.dp))
+                            }
+                        }
+
+                        // Row 2: Scrubber + Timestamps
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(formatClock(barShownPos), color = AbsTextMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            Slider(
+                                value = barShownPos.toFloat().coerceIn(0f, playerState.duration.toFloat().coerceAtLeast(1f)),
+                                onValueChange = {
+                                    barDragging = true
+                                    barDragPos = it
+                                },
+                                onValueChangeFinished = {
+                                    barDragging = false
+                                    playerController.seekToGlobal(barDragPos.toDouble())
+                                },
+                                valueRange = 0f..playerState.duration.toFloat().coerceAtLeast(1f),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = AbsGold,
+                                    activeTrackColor = AbsGold,
+                                    inactiveTrackColor = AbsSurface2
+                                ),
+                                modifier = Modifier.weight(1f).height(28.dp)
+                            )
+                            Text(
+                                "-${formatClock((playerState.duration - barShownPos).coerceAtLeast(0.0))}",
+                                color = AbsTextMuted,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+
+                        // Row 3: Large, Easy-to-Tap Playback Controls
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = { playerController.seekBy(-15.0) },
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = AbsSurface, contentColor = AbsText),
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) {
+                                Icon(Icons.Default.Replay10, contentDescription = "Back 15s", modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("-15s", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            }
+
+                            Button(
                                 onClick = { playerController.togglePlayPause() },
-                                modifier = Modifier.clip(CircleShape).background(AbsGold).size(38.dp)
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(0.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = AbsGold, contentColor = Color(0xFF18140E)),
+                                modifier = Modifier.size(54.dp)
                             ) {
                                 Icon(
                                     if (playerState.playing) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                    contentDescription = "Play/Pause",
-                                    tint = Color(0xFF18140E)
+                                    contentDescription = if (playerState.playing) "Pause" else "Play",
+                                    modifier = Modifier.size(30.dp)
                                 )
                             }
-                            IconButton(onClick = { playerController.seekBy(30.0) }, modifier = Modifier.size(34.dp)) {
-                                Icon(Icons.Default.Forward30, contentDescription = "Forward 30s", tint = AbsText, modifier = Modifier.size(20.dp))
+
+                            Button(
+                                onClick = { playerController.seekBy(30.0) },
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = AbsSurface, contentColor = AbsText),
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) {
+                                Text("+30s", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.width(4.dp))
+                                Icon(Icons.Default.Forward30, contentDescription = "Forward 30s", modifier = Modifier.size(20.dp))
                             }
-                            Text(
-                                text = speedTxt,
-                                color = AbsText,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(AbsSurface2)
-                                    .clickable { playerController.cycleSpeed() }
-                                    .padding(horizontal = 7.dp, vertical = 5.dp)
-                            )
-                            IconButton(onClick = { drivingMode = true }, modifier = Modifier.size(34.dp)) {
-                                Icon(Icons.Default.DirectionsCar, contentDescription = "Driving Mode", tint = AbsGold, modifier = Modifier.size(22.dp))
-                            }
-                            IconButton(onClick = { scope.launch { playerController.stopAndClose() } }, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Default.Close, contentDescription = "Close", tint = AbsTextMuted, modifier = Modifier.size(18.dp))
+
+                            Button(
+                                onClick = { playerController.cycleSpeed() },
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = AbsSurface2, contentColor = AbsText),
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Text(speedTxt, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -611,7 +657,103 @@ private fun AbsCompanionRoot(
             }
         }
     ) { innerPadding ->
-        Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+        val activeBook = selectedBook
+        if (activeBook != null) {
+            val isDl = downloadedIds.contains(activeBook.id)
+            val localCover = if (isDl) {
+                store.getDownloadedBook(activeBook.id)?.coverPath?.let { File(it).toURI().toString() }
+            } else null
+            Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                BookDetailScreen(
+                    book = activeBook,
+                    detail = selectedBookDetail,
+                    coverUri = localCover ?: api.coverUrl(activeBook.id),
+                    isPlayingThis = playerState.active && playerState.itemId == activeBook.id && playerState.playing,
+                    isDownloaded = isDl,
+                    downloadFraction = downloadProgress[activeBook.id],
+                    onBack = { selectedBook = null },
+                    onPlay = { scope.launch { playerController.playBook(activeBook) } },
+                    onDownload = {
+                        scope.launch {
+                            val res = playerController.downloadBook(activeBook)
+                            if (res.isSuccess) {
+                                downloadedIds = store.listDownloadedBooks().map { it.itemId }.toSet()
+                                snackbar.showSnackbar("Downloaded \"${activeBook.title}\" for offline playback")
+                            } else {
+                                snackbar.showSnackbar("Download failed: ${res.exceptionOrNull()?.message}")
+                            }
+                        }
+                    },
+                    onDeleteDownload = {
+                        playerController.deleteDownload(activeBook.id)
+                        downloadedIds = store.listDownloadedBooks().map { it.itemId }.toSet()
+                        scope.launch { snackbar.showSnackbar("Removed offline download") }
+                    },
+                    onSaveRating = { nextRating, nextReview, nextPrivate ->
+                        scope.launch {
+                            val ok = runCatching {
+                                api.saveRating(activeBook.id, nextRating, nextReview, nextPrivate)
+                            }.isSuccess
+                            if (ok) {
+                                snackbar.showSnackbar("Saved rating & note")
+                                reconnectAndSync(showFeedback = false)
+                            } else {
+                                store.enqueueSyncAction(
+                                    PendingSyncAction(
+                                        id = UUID.randomUUID().toString(),
+                                        kind = "rating",
+                                        itemId = activeBook.id,
+                                        rating = nextRating,
+                                        review = nextReview,
+                                        isPrivate = nextPrivate
+                                    )
+                                )
+                                snackbar.showSnackbar("Saved offline — will sync on Reconnect")
+                            }
+                            selectedBook = null
+                        }
+                    },
+                    onToggleFinished = { nextFinished ->
+                        scope.launch {
+                            val ok = runCatching { api.updateProgress(activeBook.id, nextFinished) }.isSuccess
+                            if (!ok) {
+                                store.enqueueSyncAction(
+                                    PendingSyncAction(
+                                        id = UUID.randomUUID().toString(),
+                                        kind = "finished",
+                                        itemId = activeBook.id,
+                                        isFinished = nextFinished
+                                    )
+                                )
+                                snackbar.showSnackbar("Queued offline — will sync on Reconnect")
+                            } else {
+                                snackbar.showSnackbar(if (nextFinished) "Marked finished" else "Marked unfinished")
+                                reconnectAndSync(showFeedback = false)
+                            }
+                            selectedBook = null
+                        }
+                    },
+                    onResetProgress = {
+                        scope.launch {
+                            if (playerState.active && playerState.itemId == activeBook.id) {
+                                playerController.stopAndClose()
+                            }
+                            val ok = runCatching {
+                                api.updateProgress(activeBook.id, isFinished = false, reset = true, logListen = false)
+                            }.isSuccess
+                            if (ok) {
+                                snackbar.showSnackbar("Progress cleared")
+                                reconnectAndSync(showFeedback = false)
+                            } else {
+                                snackbar.showSnackbar("Could not reset while offline")
+                            }
+                            selectedBook = null
+                        }
+                    }
+                )
+            }
+        } else {
+            Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             if (searchOpen) {
                 OutlinedTextField(
                     value = searchQuery,
@@ -745,101 +887,7 @@ private fun AbsCompanionRoot(
                 }
             }
         }
-    }
-
-    val activeBook = selectedBook
-    if (activeBook != null) {
-        val isDl = downloadedIds.contains(activeBook.id)
-        val localCover = if (isDl) {
-            store.getDownloadedBook(activeBook.id)?.coverPath?.let { File(it).toURI().toString() }
-        } else null
-        BookDetailSheet(
-            book = activeBook,
-            detail = selectedBookDetail,
-            coverUri = localCover ?: api.coverUrl(activeBook.id),
-            isPlayingThis = playerState.active && playerState.itemId == activeBook.id && playerState.playing,
-            isDownloaded = isDl,
-            downloadFraction = downloadProgress[activeBook.id],
-            onDismiss = { selectedBook = null },
-            onPlay = { scope.launch { playerController.playBook(activeBook) } },
-            onDownload = {
-                scope.launch {
-                    val res = playerController.downloadBook(activeBook)
-                    if (res.isSuccess) {
-                        downloadedIds = store.listDownloadedBooks().map { it.itemId }.toSet()
-                        snackbar.showSnackbar("Downloaded \"${activeBook.title}\" for offline playback")
-                    } else {
-                        snackbar.showSnackbar("Download failed: ${res.exceptionOrNull()?.message}")
-                    }
-                }
-            },
-            onDeleteDownload = {
-                playerController.deleteDownload(activeBook.id)
-                downloadedIds = store.listDownloadedBooks().map { it.itemId }.toSet()
-                scope.launch { snackbar.showSnackbar("Removed offline download") }
-            },
-            onSaveRating = { nextRating, nextReview, nextPrivate ->
-                scope.launch {
-                    val ok = runCatching {
-                        api.saveRating(activeBook.id, nextRating, nextReview, nextPrivate)
-                    }.isSuccess
-                    if (ok) {
-                        snackbar.showSnackbar("Saved rating & note")
-                        reconnectAndSync(showFeedback = false)
-                    } else {
-                        store.enqueueSyncAction(
-                            PendingSyncAction(
-                                id = UUID.randomUUID().toString(),
-                                kind = "rating",
-                                itemId = activeBook.id,
-                                rating = nextRating,
-                                review = nextReview,
-                                isPrivate = nextPrivate
-                            )
-                        )
-                        snackbar.showSnackbar("Saved offline — will sync on Reconnect")
-                    }
-                    selectedBook = null
-                }
-            },
-            onToggleFinished = { nextFinished ->
-                scope.launch {
-                    val ok = runCatching { api.updateProgress(activeBook.id, nextFinished) }.isSuccess
-                    if (!ok) {
-                        store.enqueueSyncAction(
-                            PendingSyncAction(
-                                id = UUID.randomUUID().toString(),
-                                kind = "finished",
-                                itemId = activeBook.id,
-                                isFinished = nextFinished
-                            )
-                        )
-                        snackbar.showSnackbar("Queued offline — will sync on Reconnect")
-                    } else {
-                        snackbar.showSnackbar(if (nextFinished) "Marked finished" else "Marked unfinished")
-                        reconnectAndSync(showFeedback = false)
-                    }
-                    selectedBook = null
-                }
-            },
-            onResetProgress = {
-                scope.launch {
-                    if (playerState.active && playerState.itemId == activeBook.id) {
-                        playerController.stopAndClose()
-                    }
-                    val ok = runCatching {
-                        api.updateProgress(activeBook.id, isFinished = false, reset = true, logListen = false)
-                    }.isSuccess
-                    if (ok) {
-                        snackbar.showSnackbar("Progress cleared")
-                        reconnectAndSync(showFeedback = false)
-                    } else {
-                        snackbar.showSnackbar("Could not reset while offline")
-                    }
-                    selectedBook = null
-                }
-            }
-        )
+        }
     }
 }
 

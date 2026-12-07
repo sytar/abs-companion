@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -54,6 +55,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -64,6 +67,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -287,6 +291,14 @@ private fun AbsCompanionRoot(
         }
     }
 
+    LaunchedEffect(playerState.error) {
+        val err = playerState.error
+        if (!err.isNullOrBlank()) {
+            snackbar.showSnackbar("Playback: $err")
+            playerController.clearError()
+        }
+    }
+
     if (!isAuthenticated) {
         LoginScreen(
             initialServerUrl = store.serverUrl,
@@ -469,24 +481,73 @@ private fun AbsCompanionRoot(
         },
         bottomBar = {
             if (playerState.active) {
-                Surface(color = AbsBgDark, shadowElevation = 10.dp) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-                        LinearProgressIndicator(
-                            progress = {
-                                if (playerState.duration > 0) {
-                                    (playerState.currentTime / playerState.duration).toFloat().coerceIn(0f, 1f)
-                                } else 0f
-                            },
-                            color = AbsGold,
-                            trackColor = AbsSurface2,
-                            modifier = Modifier.fillMaxWidth().height(3.dp)
-                        )
-                        Spacer(Modifier.height(6.dp))
+                var barDragging by remember { mutableStateOf(false) }
+                var barDragPos by remember { mutableFloatStateOf(playerState.currentTime.toFloat()) }
+                val barShownPos = if (barDragging) barDragPos.toDouble() else playerState.currentTime
+                val speedTxt = if (playerState.playbackSpeed % 1f == 0f) {
+                    "${playerState.playbackSpeed.toInt()}×"
+                } else {
+                    "${playerState.playbackSpeed}×"
+                }
+
+                Surface(color = AbsBgDark, shadowElevation = 12.dp) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            Text(formatClock(barShownPos), color = AbsTextMuted, fontSize = 11.sp)
+                            Slider(
+                                value = barShownPos.toFloat().coerceIn(0f, playerState.duration.toFloat().coerceAtLeast(1f)),
+                                onValueChange = {
+                                    barDragging = true
+                                    barDragPos = it
+                                },
+                                onValueChangeFinished = {
+                                    barDragging = false
+                                    playerController.seekToGlobal(barDragPos.toDouble())
+                                },
+                                valueRange = 0f..playerState.duration.toFloat().coerceAtLeast(1f),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = AbsGold,
+                                    activeTrackColor = AbsGold,
+                                    inactiveTrackColor = AbsSurface2
+                                ),
+                                modifier = Modifier.weight(1f).height(24.dp)
+                            )
+                            Text(
+                                "-${formatClock((playerState.duration - barShownPos).coerceAtLeast(0.0))}",
+                                color = AbsTextMuted,
+                                fontSize = 11.sp
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (!playerState.coverUri.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = playerState.coverUri,
+                                    contentDescription = playerState.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(AbsSurface2)
+                                        .clickable {
+                                            val match = books.firstOrNull { it.id == playerState.itemId }
+                                            if (match != null) selectedBook = match
+                                        }
+                                )
+                            }
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
@@ -499,24 +560,24 @@ private fun AbsCompanionRoot(
                                     playerState.title,
                                     color = AbsText,
                                     fontWeight = FontWeight.SemiBold,
-                                    fontSize = 14.sp,
+                                    fontSize = 13.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    "${formatClock(playerState.currentTime)} · ${playerState.currentChapterTitle}",
+                                    if (playerState.loading) "Starting playback…" else playerState.currentChapterTitle.ifBlank { playerState.author },
                                     color = AbsTextMuted,
-                                    fontSize = 12.sp,
+                                    fontSize = 11.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            IconButton(onClick = { playerController.seekBy(-15.0) }) {
-                                Icon(Icons.Default.Replay10, contentDescription = "Back 15s", tint = AbsText)
+                            IconButton(onClick = { playerController.seekBy(-15.0) }, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.Default.Replay10, contentDescription = "Back 15s", tint = AbsText, modifier = Modifier.size(20.dp))
                             }
                             IconButton(
                                 onClick = { playerController.togglePlayPause() },
-                                modifier = Modifier.clip(CircleShape).background(AbsGold).size(40.dp)
+                                modifier = Modifier.clip(CircleShape).background(AbsGold).size(38.dp)
                             ) {
                                 Icon(
                                     if (playerState.playing) Icons.Default.Pause else Icons.Default.PlayArrow,
@@ -524,14 +585,25 @@ private fun AbsCompanionRoot(
                                     tint = Color(0xFF18140E)
                                 )
                             }
-                            IconButton(onClick = { playerController.seekBy(30.0) }) {
-                                Icon(Icons.Default.Forward30, contentDescription = "Forward 30s", tint = AbsText)
+                            IconButton(onClick = { playerController.seekBy(30.0) }, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.Default.Forward30, contentDescription = "Forward 30s", tint = AbsText, modifier = Modifier.size(20.dp))
                             }
-                            IconButton(onClick = { drivingMode = true }) {
-                                Icon(Icons.Default.DirectionsCar, contentDescription = "Driving Mode", tint = AbsGold)
+                            Text(
+                                text = speedTxt,
+                                color = AbsText,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(AbsSurface2)
+                                    .clickable { playerController.cycleSpeed() }
+                                    .padding(horizontal = 7.dp, vertical = 5.dp)
+                            )
+                            IconButton(onClick = { drivingMode = true }, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.Default.DirectionsCar, contentDescription = "Driving Mode", tint = AbsGold, modifier = Modifier.size(22.dp))
                             }
-                            IconButton(onClick = { scope.launch { playerController.stopAndClose() } }) {
-                                Icon(Icons.Default.Close, contentDescription = "Close", tint = AbsTextMuted)
+                            IconButton(onClick = { scope.launch { playerController.stopAndClose() } }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Close", tint = AbsTextMuted, modifier = Modifier.size(18.dp))
                             }
                         }
                     }

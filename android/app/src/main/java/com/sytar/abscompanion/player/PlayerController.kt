@@ -10,6 +10,10 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import com.sytar.abscompanion.data.BookItemDto
 import com.sytar.abscompanion.data.ChapterDto
 import com.sytar.abscompanion.data.CompanionApi
@@ -68,6 +72,7 @@ class PlayerController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var controller: MediaController? = null
+    private var controllerFuture: ListenableFuture<MediaController>? = null
     private var tracks: List<ActiveTrack> = emptyList()
     private var pollJob: Job? = null
     private var lastSyncMs: Long = 0L
@@ -85,8 +90,10 @@ class PlayerController(
     private val speeds = listOf(0.75f, 1.0f, 1.15f, 1.25f, 1.5f, 1.75f, 2.0f)
 
     fun connect() {
+        if (controller != null || controllerFuture != null) return
         val token = SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))
         val future = MediaController.Builder(appContext, token).buildAsync()
+        controllerFuture = future
         future.addListener({
             runCatching {
                 val mc = future.get()
@@ -97,10 +104,37 @@ class PlayerController(
         }, ContextCompat.getMainExecutor(appContext))
     }
 
+    private suspend fun ensureController(): MediaController {
+        controller?.let { return it }
+        if (controllerFuture == null) connect()
+        val future = controllerFuture ?: throw IllegalStateException("Audio service unavailable")
+        return suspendCancellableCoroutine { cont ->
+            future.addListener({
+                try {
+                    val mc = future.get()
+                    if (controller == null) {
+                        controller = mc
+                        mc.addListener(playerListener)
+                        startPolling()
+                    }
+                    if (cont.isActive) cont.resume(mc)
+                } catch (e: Exception) {
+                    controllerFuture = null
+                    if (cont.isActive) cont.resumeWithException(e)
+                }
+            }, ContextCompat.getMainExecutor(appContext))
+        }
+    }
+
+    fun clearError() {
+        _state.update { it.copy(error = null) }
+    }
+
     fun release() {
         pollJob?.cancel()
         controller?.removeListener(playerListener)
-        controller?.release()
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
         controller = null
     }
 
@@ -284,7 +318,7 @@ class PlayerController(
         }
     }
 
-    private fun startExoPlaylist(
+    private suspend fun startExoPlaylist(
         itemId: String,
         sessionId: String?,
         title: String,
@@ -295,9 +329,10 @@ class PlayerController(
         chapters: List<ChapterDto>,
         isOffline: Boolean
     ) {
-        val mc = controller
-        if (mc == null) {
-            _state.update { it.copy(active = false, loading = false, error = "Audio service not ready") }
+        val mc = try {
+            ensureController()
+        } catch (err: Exception) {
+            _state.update { it.copy(active = false, loading = false, error = "Audio service error: ${err.message}") }
             return
         }
 

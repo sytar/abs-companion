@@ -123,7 +123,6 @@ data class BookDetailResponse(
 
 @Serializable
 data class ChapterDto(
-    val id: Int = 0,
     val start: Double = 0.0,
     val end: Double = 0.0,
     val title: String = ""

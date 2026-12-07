@@ -186,3 +186,25 @@ data class PendingSyncAction(
     val reset: Boolean = false,
     val createdAt: Long = System.currentTimeMillis()
 )
+
+@Serializable
+data class PersistedTrack(
+    val index: Int,
+    val startOffset: Double,
+    val duration: Double,
+    val uriString: String,
+    val title: String
+)
+
+@Serializable
+data class ActivePlaybackSnapshot(
+    val itemId: String,
+    val sessionId: String? = null,
+    val title: String = "",
+    val author: String = "",
+    val coverUri: String? = null,
+    val duration: Double = 0.0,
+    val isOffline: Boolean = false,
+    val chapters: List<ChapterDto> = emptyList(),
+    val tracks: List<PersistedTrack> = emptyList()
+)

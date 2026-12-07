@@ -16,6 +16,7 @@ class OfflineStore(context: Context) {
 
     private val cacheFile = File(appContext.filesDir, "library_cache.json")
     private val queueFile = File(appContext.filesDir, "pending_sync_queue.json")
+    private val activePlaybackFile = File(appContext.filesDir, "active_playback.json")
     private val downloadsRoot = File(appContext.filesDir, "downloads")
 
     var serverUrl: String
@@ -113,5 +114,20 @@ class OfflineStore(context: Context) {
 
     fun savePendingQueue(list: List<PendingSyncAction>) {
         runCatching { queueFile.writeText(json.encodeToString(list)) }
+    }
+
+    fun saveActivePlayback(snapshot: ActivePlaybackSnapshot) {
+        runCatching { activePlaybackFile.writeText(json.encodeToString(snapshot)) }
+    }
+
+    fun loadActivePlayback(): ActivePlaybackSnapshot? {
+        if (!activePlaybackFile.exists()) return null
+        return runCatching {
+            json.decodeFromString<ActivePlaybackSnapshot>(activePlaybackFile.readText())
+        }.getOrNull()
+    }
+
+    fun clearActivePlayback() {
+        runCatching { activePlaybackFile.delete() }
     }
 }

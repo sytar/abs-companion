@@ -123,7 +123,7 @@ class MainActivity : ComponentActivity() {
 
         store = OfflineStore(this)
         api = CompanionApi(store)
-        playerController = PlayerController(this, api, store)
+        playerController = PlayerController.getInstance(this, api, store)
         playerController.connect()
 
         // Share our authenticated OkHttpClient with Coil so cover images load with Bearer auth
@@ -150,9 +150,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onDestroy() {
-        playerController.release()
-        super.onDestroy()
+    override fun onResume() {
+        super.onResume()
+        playerController.refreshFromService()
     }
 }
 

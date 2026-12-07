@@ -14,6 +14,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import com.sytar.abscompanion.data.ActivePlaybackSnapshot
 import com.sytar.abscompanion.data.BookItemDto
 import com.sytar.abscompanion.data.ChapterDto
 import com.sytar.abscompanion.data.CompanionApi
@@ -21,6 +22,7 @@ import com.sytar.abscompanion.data.DownloadedBook
 import com.sytar.abscompanion.data.DownloadedTrack
 import com.sytar.abscompanion.data.OfflineStore
 import com.sytar.abscompanion.data.PendingSyncAction
+import com.sytar.abscompanion.data.PersistedTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -89,8 +91,25 @@ class PlayerController(
 
     private val speeds = listOf(0.75f, 1.0f, 1.15f, 1.25f, 1.5f, 1.75f, 2.0f)
 
+    companion object {
+        @Volatile
+        private var instance: PlayerController? = null
+
+        fun getInstance(context: Context, api: CompanionApi, store: OfflineStore): PlayerController {
+            return instance ?: synchronized(this) {
+                instance ?: PlayerController(context.applicationContext, api, store).also {
+                    instance = it
+                }
+            }
+        }
+    }
+
     fun connect() {
-        if (controller != null || controllerFuture != null) return
+        if (controller != null) {
+            rehydrateFromController(controller!!)
+            return
+        }
+        if (controllerFuture != null) return
         val token = SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))
         val future = MediaController.Builder(appContext, token).buildAsync()
         controllerFuture = future
@@ -99,9 +118,97 @@ class PlayerController(
                 val mc = future.get()
                 controller = mc
                 mc.addListener(playerListener)
+                rehydrateFromController(mc)
                 startPolling()
             }
         }, ContextCompat.getMainExecutor(appContext))
+    }
+
+    fun refreshFromService() {
+        val mc = controller
+        if (mc != null) {
+            rehydrateFromController(mc)
+        } else {
+            connect()
+        }
+    }
+
+    private fun rehydrateFromController(mc: MediaController) {
+        if (mc.mediaItemCount == 0 || mc.playbackState == Player.STATE_IDLE) {
+            return
+        }
+        val currentState = _state.value
+        val snapshot = store.loadActivePlayback()
+
+        if (!currentState.active || tracks.isEmpty()) {
+            if (snapshot != null && snapshot.tracks.isNotEmpty()) {
+                tracks = snapshot.tracks.map { t ->
+                    ActiveTrack(
+                        index = t.index,
+                        startOffset = t.startOffset,
+                        duration = t.duration,
+                        uri = Uri.parse(t.uriString),
+                        title = t.title
+                    )
+                }
+                val idx = mc.currentMediaItemIndex.coerceIn(0, tracks.lastIndex)
+                val posSec = (tracks[idx].startOffset + (mc.currentPosition.coerceAtLeast(0L) / 1000.0))
+                    .coerceIn(0.0, snapshot.duration.coerceAtLeast(1.0))
+                _state.update {
+                    it.copy(
+                        active = true,
+                        loading = false,
+                        playing = mc.isPlaying,
+                        isOfflinePlayback = snapshot.isOffline,
+                        itemId = snapshot.itemId,
+                        sessionId = snapshot.sessionId,
+                        title = snapshot.title,
+                        author = snapshot.author,
+                        coverUri = snapshot.coverUri,
+                        currentTime = posSec,
+                        duration = snapshot.duration,
+                        playbackSpeed = mc.playbackParameters.speed,
+                        chapters = snapshot.chapters,
+                        currentChapterTitle = findChapterForTime(snapshot.chapters, posSec)?.title ?: snapshot.author,
+                        error = null
+                    )
+                }
+            } else {
+                // Fallback directly from running MediaItem metadata
+                val item = mc.currentMediaItem ?: return
+                val meta = item.mediaMetadata
+                val parsedId = item.mediaId.substringBefore(":").ifBlank { null }
+                val durSec = (mc.duration.coerceAtLeast(0L) / 1000.0)
+                val posSec = (mc.currentPosition.coerceAtLeast(0L) / 1000.0)
+                _state.update {
+                    it.copy(
+                        active = true,
+                        loading = false,
+                        playing = mc.isPlaying,
+                        itemId = parsedId,
+                        title = meta.title?.toString().orEmpty().ifBlank { "Now Playing" },
+                        author = meta.artist?.toString().orEmpty(),
+                        coverUri = meta.artworkUri?.toString(),
+                        currentTime = posSec,
+                        duration = durSec,
+                        playbackSpeed = mc.playbackParameters.speed,
+                        error = null
+                    )
+                }
+            }
+        } else {
+            val idx = mc.currentMediaItemIndex.coerceIn(0, tracks.lastIndex)
+            val posSec = (tracks[idx].startOffset + (mc.currentPosition.coerceAtLeast(0L) / 1000.0))
+                .coerceIn(0.0, currentState.duration.coerceAtLeast(1.0))
+            _state.update {
+                it.copy(
+                    playing = mc.isPlaying,
+                    currentTime = posSec,
+                    playbackSpeed = mc.playbackParameters.speed,
+                    currentChapterTitle = findChapterForTime(it.chapters, posSec)?.title ?: it.author
+                )
+            }
+        }
     }
 
     private suspend fun ensureController(): MediaController {
@@ -362,6 +469,28 @@ class PlayerController(
         lastTickMs = lastSyncMs
         accumulatedListenedSec = 0.0
 
+        store.saveActivePlayback(
+            ActivePlaybackSnapshot(
+                itemId = itemId,
+                sessionId = sessionId,
+                title = title,
+                author = author,
+                coverUri = coverUri,
+                duration = duration,
+                isOffline = isOffline,
+                chapters = chapters,
+                tracks = tracks.map { t ->
+                    PersistedTrack(
+                        index = t.index,
+                        startOffset = t.startOffset,
+                        duration = t.duration,
+                        uriString = t.uri.toString(),
+                        title = t.title
+                    )
+                }
+            )
+        )
+
         _state.update {
             it.copy(
                 active = true,
@@ -473,6 +602,7 @@ class PlayerController(
         sleepEndsAtMs = null
         sleepChapterEndSec = null
         tracks = emptyList()
+        store.clearActivePlayback()
         _state.update { PlayerUiState(playbackSpeed = store.playbackSpeed) }
     }
 

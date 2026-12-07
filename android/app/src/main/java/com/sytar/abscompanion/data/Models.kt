@@ -53,7 +53,15 @@ data class ProgressDto(
     val progress: Double = 0.0,
     val currentTime: Double = 0.0,
     val duration: Double = 0.0,
+    val startedAt: Long? = null,
+    val finishedAt: Long? = null,
     val lastUpdate: Long? = null
+)
+
+@Serializable
+data class MyListensSummaryDto(
+    val listenCount: Int = 0,
+    val lastFinishedAt: Long? = null
 )
 
 @Serializable
@@ -94,6 +102,7 @@ data class BookItemDto(
     val addedAt: Long = 0L,
     val progress: ProgressDto = ProgressDto(),
     val myRating: RatingDto? = null,
+    val myListens: MyListensSummaryDto? = null,
     val household: HouseholdSummaryDto = HouseholdSummaryDto()
 )
 
@@ -107,6 +116,7 @@ data class BookDetailResponse(
     val item: BookItemDto = BookItemDto(),
     val progress: ProgressDto = ProgressDto(),
     val myRating: RatingDto? = null,
+    val myListens: MyListensSummaryDto? = null,
     val household: HouseholdSummaryDto = HouseholdSummaryDto(),
     val householdRatings: List<CommunityRatingDto> = emptyList()
 )

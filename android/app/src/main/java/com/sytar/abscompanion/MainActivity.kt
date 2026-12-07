@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -173,10 +174,39 @@ private fun AbsCompanionRoot(
     var loadingBooks by remember { mutableStateOf(false) }
 
     var filterMode by remember { mutableStateOf("all") } // all | in_progress | downloaded | finished | rated
+    var sortField by remember { mutableStateOf("title") } // title | author | last_played | finished | added | rating
+    var sortDescending by remember { mutableStateOf(false) }
+    var sortMenuExpanded by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var menuExpanded by remember { mutableStateOf(false) }
     var drivingMode by remember { mutableStateOf(false) }
+
+    fun selectFilterTab(tab: String) {
+        if (filterMode == tab) {
+            sortDescending = !sortDescending
+        } else {
+            filterMode = tab
+            when (tab) {
+                "in_progress" -> {
+                    sortField = "last_played"
+                    sortDescending = true
+                }
+                "finished" -> {
+                    sortField = "finished"
+                    sortDescending = true
+                }
+                "rated" -> {
+                    sortField = "rating"
+                    sortDescending = true
+                }
+                else -> { // all, downloaded
+                    sortField = "title"
+                    sortDescending = false
+                }
+            }
+        }
+    }
 
     var selectedBook by remember { mutableStateOf<BookItemDto?>(null) }
     var selectedBookDetail by remember { mutableStateOf<BookDetailResponse?>(null) }
@@ -285,9 +315,9 @@ private fun AbsCompanionRoot(
         return
     }
 
-    val filteredBooks = remember(books, filterMode, searchQuery, downloadedIds) {
+    val filteredBooks = remember(books, filterMode, searchQuery, downloadedIds, sortField, sortDescending) {
         val q = searchQuery.trim().lowercase()
-        books.filter { b ->
+        val filtered = books.filter { b ->
             val matchesSearch = q.isEmpty() ||
                 b.title.lowercase().contains(q) ||
                 b.author.lowercase().contains(q) ||
@@ -301,6 +331,29 @@ private fun AbsCompanionRoot(
             }
             matchesSearch && matchesFilter
         }
+
+        val comparator = Comparator<BookItemDto> { a, b ->
+            val cmp = when (sortField) {
+                "author" -> a.author.compareTo(b.author, ignoreCase = true)
+                    .let { if (it != 0) it else a.title.compareTo(b.title, ignoreCase = true) }
+                "last_played" -> {
+                    val at = maxOf(a.progress.lastUpdate ?: 0L, a.progress.startedAt ?: 0L)
+                    val bt = maxOf(b.progress.lastUpdate ?: 0L, b.progress.startedAt ?: 0L)
+                    at.compareTo(bt)
+                }
+                "finished" -> {
+                    val af = maxOf(a.myListens?.lastFinishedAt ?: 0L, a.progress.finishedAt ?: 0L)
+                    val bf = maxOf(b.myListens?.lastFinishedAt ?: 0L, b.progress.finishedAt ?: 0L)
+                    af.compareTo(bf)
+                }
+                "added" -> a.addedAt.compareTo(b.addedAt)
+                "rating" -> (a.myRating?.rating ?: -1.0).compareTo(b.myRating?.rating ?: -1.0)
+                else -> a.title.compareTo(b.title, ignoreCase = true)
+            }
+            val directed = if (sortDescending) -cmp else cmp
+            if (directed != 0) directed else a.title.compareTo(b.title, ignoreCase = true)
+        }
+        filtered.sortedWith(comparator)
     }
 
     Scaffold(
@@ -332,6 +385,36 @@ private fun AbsCompanionRoot(
                 actions = {
                     IconButton(onClick = { searchOpen = !searchOpen }) {
                         Icon(Icons.Default.Search, contentDescription = "Search", tint = AbsText)
+                    }
+                    Box {
+                        IconButton(onClick = { sortMenuExpanded = true }) {
+                            Icon(Icons.Default.SwapVert, contentDescription = "Sort", tint = AbsText)
+                        }
+                        DropdownMenu(expanded = sortMenuExpanded, onDismissRequest = { sortMenuExpanded = false }) {
+                            listOf(
+                                "title" to "Title (A–Z)",
+                                "author" to "Author (A–Z)",
+                                "last_played" to "Last Listened",
+                                "finished" to "Date Finished",
+                                "added" to "Recently Added",
+                                "rating" to "My Rating"
+                            ).forEach { (key, label) ->
+                                val active = sortField == key
+                                val arrow = if (active) (if (sortDescending) " ↓" else " ↑") else ""
+                                DropdownMenuItem(
+                                    text = { Text("$label$arrow") },
+                                    onClick = {
+                                        sortMenuExpanded = false
+                                        if (sortField == key) {
+                                            sortDescending = !sortDescending
+                                        } else {
+                                            sortField = key
+                                            sortDescending = key != "title" && key != "author"
+                                        }
+                                    }
+                                )
+                            }
+                        }
                     }
                     IconButton(
                         onClick = { scope.launch { reconnectAndSync(showFeedback = true) } },
@@ -482,10 +565,14 @@ private fun AbsCompanionRoot(
                     "finished" to "Finished",
                     "rated" to "Rated"
                 ).forEach { (key, label) ->
+                    val isSelected = filterMode == key
+                    val chipText = if (isSelected) {
+                        "$label ${if (sortDescending) "↓" else "↑"}"
+                    } else label
                     FilterChip(
-                        selected = filterMode == key,
-                        onClick = { filterMode = key },
-                        label = { Text(label) }
+                        selected = isSelected,
+                        onClick = { selectFilterTab(key) },
+                        label = { Text(chipText) }
                     )
                 }
             }

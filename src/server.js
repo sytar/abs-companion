@@ -153,8 +153,17 @@ export function createApp({
     });
   }
 
+  function extractSessionId(req) {
+    const authHeader = req.headers?.authorization || '';
+    if (typeof authHeader === 'string' && authHeader.toLowerCase().startsWith('bearer ')) {
+      const token = authHeader.slice(7).trim();
+      if (token) return token;
+    }
+    return req.cookies?.[COOKIE_NAME] || null;
+  }
+
   function requireAuth(req, res, next) {
-    const sid = req.cookies?.[COOKIE_NAME];
+    const sid = extractSessionId(req);
     const session = db.getSession(sid);
     if (!session) {
       return res.status(401).json({ error: 'Authentication required' });
@@ -276,6 +285,7 @@ export function createApp({
       const session = db.getSession(sid);
 
       res.json({
+        sessionToken: sid,
         user: {
           id: absUser.id,
           username: absUser.username,
@@ -292,7 +302,7 @@ export function createApp({
   );
 
   app.post('/api/auth/logout', (req, res) => {
-    const sid = req.cookies?.[COOKIE_NAME];
+    const sid = extractSessionId(req);
     db.deleteSession(sid);
     res.clearCookie(COOKIE_NAME, { path: '/' });
     res.json({ ok: true });

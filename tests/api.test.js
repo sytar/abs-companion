@@ -364,6 +364,21 @@ test('end-to-end multi-user companion API workflow', async () => {
     assert.ok(
       hailMaryWithShared.data.householdRatings.some((r) => r.username === 'AliceReviews' && r.userId === 'shared:alicereviews')
     );
+
+    // 12. Mobile Bearer-token auth (used by Android app alongside cookies)
+    const mobileLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'alice', password: 'password' })
+    }).then((r) => r.json());
+    assert.ok(mobileLogin.sessionToken);
+
+    const mobileMe = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${mobileLogin.sessionToken}` }
+    });
+    assert.equal(mobileMe.status, 200);
+    const mobileMeJson = await mobileMe.json();
+    assert.equal(mobileMeJson.user.username, 'alice');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     db.close();

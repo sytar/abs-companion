@@ -4,6 +4,7 @@ data
 .env.*
 .git
 .github
+android
 tests
 README.md
 LICENSE

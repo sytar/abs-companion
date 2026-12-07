@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.ABSCompanion" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#1A1A1A</item>
+        <item name="android:navigationBarColor">#1A1A1A</item>
+        <item name="android:windowBackground">#232323</item>
+    </style>
+</resources>

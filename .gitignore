@@ -17,3 +17,12 @@ data/
 npm-debug.log*
 .DS_Store
 Thumbs.db
+
+# Android build outputs & local secrets
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+*.jks
+*.keystore

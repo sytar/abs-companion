@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -95,6 +96,7 @@ import com.sytar.abscompanion.data.PendingSyncAction
 import com.sytar.abscompanion.player.PlayerController
 import com.sytar.abscompanion.ui.BookDetailScreen
 import com.sytar.abscompanion.ui.DrivingModeScreen
+import com.sytar.abscompanion.ui.SettingsScreen
 import com.sytar.abscompanion.ui.formatClock
 import com.sytar.abscompanion.ui.theme.AbsBg
 import com.sytar.abscompanion.ui.theme.AbsBgDark
@@ -185,6 +187,8 @@ private fun AbsCompanionRoot(
     var searchQuery by remember { mutableStateOf("") }
     var menuExpanded by remember { mutableStateOf(false) }
     var drivingMode by remember { mutableStateOf(false) }
+    var settingsOpen by remember { mutableStateOf(false) }
+    var pendingSyncCount by remember { mutableStateOf(store.loadPendingQueue().size) }
 
     fun selectFilterTab(tab: String) {
         if (filterMode == tab) {
@@ -231,6 +235,7 @@ private fun AbsCompanionRoot(
             if (ok) synced += 1 else remaining.add(action)
         }
         store.savePendingQueue(remaining)
+        pendingSyncCount = remaining.size
         return synced
     }
 
@@ -453,11 +458,23 @@ private fun AbsCompanionRoot(
                     ) {
                         Icon(Icons.Default.Refresh, contentDescription = "Reconnect & Sync", tint = AbsGold)
                     }
+                    IconButton(onClick = { settingsOpen = true; selectedBook = null }) {
+                        Icon(Icons.Default.Settings, contentDescription = "Settings", tint = AbsText)
+                    }
                     Box {
                         IconButton(onClick = { menuExpanded = true }) {
                             Icon(Icons.Default.MoreVert, contentDescription = "Menu", tint = AbsText)
                         }
                         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Settings") },
+                                leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                                onClick = {
+                                    menuExpanded = false
+                                    settingsOpen = true
+                                    selectedBook = null
+                                }
+                            )
                             DropdownMenuItem(
                                 text = { Text("Reconnect & Sync") },
                                 leadingIcon = {
@@ -677,7 +694,47 @@ private fun AbsCompanionRoot(
         }
     ) { innerPadding ->
         val activeBook = selectedBook
-        if (activeBook != null) {
+        if (settingsOpen) {
+            Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                SettingsScreen(
+                    store = store,
+                    api = api,
+                    isOnline = isOnline,
+                    reconnecting = reconnecting,
+                    pendingSyncCount = pendingSyncCount,
+                    downloadedCount = downloadedIds.size,
+                    versionName = "1.0.2",
+                    onBack = { settingsOpen = false },
+                    onForceSync = {
+                        scope.launch {
+                            playerController.syncNow(force = true)
+                            reconnectAndSync(showFeedback = true)
+                            pendingSyncCount = store.loadPendingQueue().size
+                        }
+                    },
+                    onServerChanged = { newUrl ->
+                        store.serverUrl = newUrl
+                        scope.launch {
+                            reconnectAndSync(showFeedback = true)
+                        }
+                    },
+                    onSwitchUser = {
+                        settingsOpen = false
+                        scope.launch {
+                            playerController.stopAndClose()
+                            api.logout()
+                            store.clearSession()
+                            isAuthenticated = false
+                        }
+                    },
+                    onClearDownloads = {
+                        downloadedIds.forEach { playerController.deleteDownload(it) }
+                        downloadedIds = emptySet()
+                        scope.launch { snackbar.showSnackbar("Cleared all offline downloads") }
+                    }
+                )
+            }
+        } else if (activeBook != null) {
             val isDl = downloadedIds.contains(activeBook.id)
             val localCover = if (isDl) {
                 store.getDownloadedBook(activeBook.id)?.coverPath?.let { File(it).toURI().toString() }

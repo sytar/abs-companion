@@ -33,12 +33,42 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Build Debug APK
-        working-directory: android
-        run: gradle assembleDebug --no-daemon --console=plain
+      - name: Decode Release Keystore (if configured)
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > "${{ github.workspace }}/android/release.jks"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "keystore_path=${{ github.workspace }}/android/release.jks" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Copy APK with clean filename
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk abs-companion-android.apk
+      - name: Build Signed Release APK
+        if: steps.signing.outputs.signed == 'true'
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
+          ANDROID_VERSION_NAME: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('1.0.{0}', github.run_number) }}
+        run: |
+          gradle assembleRelease --no-daemon --console=plain
+          cp app/build/outputs/apk/release/app-release.apk "${{ github.workspace }}/abs-companion-android.apk"
+
+      - name: Build Debug APK (unsigned fallback)
+        if: steps.signing.outputs.signed != 'true'
+        working-directory: android
+        env:
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
+          ANDROID_VERSION_NAME: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('1.0.{0}', github.run_number) }}
+        run: |
+          gradle assembleDebug --no-daemon --console=plain
+          cp app/build/outputs/apk/debug/app-debug.apk "${{ github.workspace }}/abs-companion-android.apk"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4

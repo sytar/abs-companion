@@ -177,9 +177,9 @@ private fun AbsCompanionRoot(
     var downloadedIds by remember { mutableStateOf(store.listDownloadedBooks().map { it.itemId }.toSet()) }
     var loadingBooks by remember { mutableStateOf(false) }
 
-    var filterMode by remember { mutableStateOf("all") } // all | in_progress | downloaded | finished | rated
-    var sortField by remember { mutableStateOf("title") } // title | author | last_played | finished | added | rating
-    var sortDescending by remember { mutableStateOf(false) }
+    var filterMode by remember { mutableStateOf("in_progress") } // in_progress | all | downloaded | finished | rated
+    var sortField by remember { mutableStateOf("last_played") } // title | author | last_played | finished | added | rating
+    var sortDescending by remember { mutableStateOf(true) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -225,10 +225,7 @@ private fun AbsCompanionRoot(
                 when (action.kind) {
                     "rating" -> api.saveRating(action.itemId, action.rating, action.review, action.isPrivate)
                     "finished" -> api.updateProgress(action.itemId, action.isFinished, action.reset, action.isFinished)
-                    "progress" -> {
-                        val sess = api.startPlayback(action.itemId)
-                        api.closePlayback(sess.sessionId, action.currentTime, 0, action.duration)
-                    }
+                    "progress" -> api.updateProgressPosition(action.itemId, action.currentTime, action.duration)
                 }
             }.isSuccess
             if (ok) synced += 1 else remaining.add(action)
@@ -261,6 +258,16 @@ private fun AbsCompanionRoot(
                 val loaded = api.libraryItems(chosen.id)
                 books = loaded
                 store.saveCachedBooks(loaded)
+                if (filterMode == "in_progress") {
+                    val hasAnyInProgress = loaded.any { b ->
+                        !b.progress.isFinished && (b.progress.isInProgress || b.id == store.lastPlayedItemId || store.getLocalPosition(b.id) >= 60.0)
+                    }
+                    if (!hasAnyInProgress && loaded.isNotEmpty()) {
+                        filterMode = "all"
+                        sortField = "title"
+                        sortDescending = false
+                    }
+                }
                 loadingBooks = false
             }
 
@@ -335,7 +342,11 @@ private fun AbsCompanionRoot(
                 b.author.lowercase().contains(q) ||
                 b.series.lowercase().contains(q)
             val matchesFilter = when (filterMode) {
-                "in_progress" -> b.progress.isInProgress
+                "in_progress" -> !b.progress.isFinished && (
+                    b.progress.isInProgress ||
+                    b.id == store.lastPlayedItemId ||
+                    store.getLocalPosition(b.id) >= 60.0
+                )
                 "downloaded" -> downloadedIds.contains(b.id)
                 "finished" -> b.progress.isFinished
                 "rated" -> b.myRating?.rating != null
@@ -349,8 +360,16 @@ private fun AbsCompanionRoot(
                 "author" -> a.author.compareTo(b.author, ignoreCase = true)
                     .let { if (it != 0) it else a.title.compareTo(b.title, ignoreCase = true) }
                 "last_played" -> {
-                    val at = maxOf(a.progress.lastUpdate ?: 0L, a.progress.startedAt ?: 0L)
-                    val bt = maxOf(b.progress.lastUpdate ?: 0L, b.progress.startedAt ?: 0L)
+                    val at = maxOf(
+                        a.progress.lastUpdate ?: 0L,
+                        a.progress.startedAt ?: 0L,
+                        store.getLocalPositionUpdatedAt(a.id)
+                    )
+                    val bt = maxOf(
+                        b.progress.lastUpdate ?: 0L,
+                        b.progress.startedAt ?: 0L,
+                        store.getLocalPositionUpdatedAt(b.id)
+                    )
                     at.compareTo(bt)
                 }
                 "finished" -> {
@@ -773,8 +792,8 @@ private fun AbsCompanionRoot(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 listOf(
-                    "all" to "All (${books.size})",
                     "in_progress" to "In Progress",
+                    "all" to "All (${books.size})",
                     "downloaded" to "Offline (${downloadedIds.size})",
                     "finished" to "Finished",
                     "rated" to "Rated"

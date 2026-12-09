@@ -39,12 +39,27 @@ class OfflineStore(context: Context) {
         get() = prefs.getFloat("playback_speed", 1.0f).coerceIn(0.75f, 2.5f)
         set(value) = prefs.edit().putFloat("playback_speed", value.coerceIn(0.75f, 2.5f)).apply()
 
-    fun saveLocalPosition(itemId: String, positionSec: Double) {
-        prefs.edit().putFloat("pos_$itemId", positionSec.toFloat()).apply()
+    var lastPlayedItemId: String?
+        get() = prefs.getString("last_played_item_id", null)
+        set(value) = prefs.edit().putString("last_played_item_id", value).apply()
+
+    fun saveLocalPosition(itemId: String, positionSec: Double, updatedAtMs: Long = System.currentTimeMillis()) {
+        prefs.edit()
+            .putFloat("pos_$itemId", positionSec.toFloat())
+            .putLong("pos_ts_$itemId", updatedAtMs)
+            .apply()
     }
 
     fun getLocalPosition(itemId: String): Double {
         return prefs.getFloat("pos_$itemId", -1f).toDouble()
+    }
+
+    fun getLocalPositionUpdatedAt(itemId: String): Long {
+        return prefs.getLong("pos_ts_$itemId", 0L)
+    }
+
+    fun hasPendingProgress(itemId: String): Boolean {
+        return loadPendingQueue().any { it.kind == "progress" && it.itemId == itemId }
     }
 
     fun clearSession() {

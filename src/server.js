@@ -621,46 +621,77 @@ export function createApp({
     })
   );
 
-  // Sync active playback progress back to Audiobookshelf
+  // Sync active playback progress back to Audiobookshelf (with direct updateProgress fallback if session expired)
   app.post(
     '/api/playback/:sessionId/sync',
     requireAuth,
     asyncRoute(async (req, res) => {
       const { sessionId } = req.params;
-      const { currentTime = 0, timeListened = 0, duration = 0 } = req.body || {};
+      const { currentTime = 0, timeListened = 0, duration = 0, itemId = null } = req.body || {};
       const key = `${req.session.sid}:${sessionId}`;
       const record = activePlaybackSessions.get(key);
       if (record) record.updatedAt = Date.now();
 
-      await getAbsClient().syncPlaybackSession(req.session.absToken, sessionId, {
-        currentTime: Number(currentTime || 0),
-        timeListened: Math.max(0, Number(timeListened || 0)),
-        duration: Number(duration || record?.duration || 0)
-      });
+      const cur = Math.max(0, Number(currentTime || 0));
+      const dur = Math.max(0, Number(duration || record?.duration || 0));
+      const targetItemId = record?.itemId || (itemId ? String(itemId) : null);
+
+      try {
+        await getAbsClient().syncPlaybackSession(req.session.absToken, sessionId, {
+          currentTime: cur,
+          timeListened: Math.max(0, Number(timeListened || 0)),
+          duration: dur
+        });
+      } catch (err) {
+        if (!targetItemId) throw err;
+        const pct = dur > 0 ? Math.max(0, Math.min(1, cur / dur)) : 0;
+        await getAbsClient().updateProgress(req.session.absToken, targetItemId, {
+          isFinished: dur > 0 && cur >= dur - 2,
+          progress: pct,
+          currentTime: cur,
+          duration: dur,
+          hideFromContinueListening: false
+        });
+      }
 
       res.json({ ok: true });
     })
   );
 
-  // Close active playback session in Audiobookshelf
+  // Close active playback session in Audiobookshelf (with direct updateProgress fallback)
   app.post(
     '/api/playback/:sessionId/close',
     requireAuth,
     asyncRoute(async (req, res) => {
       const { sessionId } = req.params;
-      const { currentTime = 0, timeListened = 0, duration = 0 } = req.body || {};
+      const { currentTime = 0, timeListened = 0, duration = 0, itemId = null } = req.body || {};
       const key = `${req.session.sid}:${sessionId}`;
       const record = activePlaybackSessions.get(key);
       activePlaybackSessions.delete(key);
 
+      const cur = Math.max(0, Number(currentTime || 0));
+      const dur = Math.max(0, Number(duration || record?.duration || 0));
+      const targetItemId = record?.itemId || (itemId ? String(itemId) : null);
+
       try {
         await getAbsClient().closePlaybackSession(req.session.absToken, sessionId, {
-          currentTime: Number(currentTime || 0),
+          currentTime: cur,
           timeListened: Math.max(0, Number(timeListened || 0)),
-          duration: Number(duration || record?.duration || 0)
+          duration: dur
         });
       } catch {
-        // Closing an already-closed ABS session shouldn't break the UI
+        if (targetItemId && cur > 0) {
+          const pct = dur > 0 ? Math.max(0, Math.min(1, cur / dur)) : 0;
+          await getAbsClient()
+            .updateProgress(req.session.absToken, targetItemId, {
+              isFinished: dur > 0 && cur >= dur - 2,
+              progress: pct,
+              currentTime: cur,
+              duration: dur,
+              hideFromContinueListening: false
+            })
+            .catch(() => {});
+        }
       }
 
       res.json({ ok: true });
@@ -735,11 +766,25 @@ export function createApp({
     requireAuth,
     asyncRoute(async (req, res) => {
       const { itemId } = req.params;
-      const { isFinished, finishedAt, logListen = true, notes = '', reset = false } = req.body || {};
+      const {
+        isFinished,
+        finishedAt,
+        logListen = true,
+        notes = '',
+        reset = false,
+        currentTime: bodyCurrentTime,
+        duration: bodyDuration
+      } = req.body || {};
       const resetFlag = Boolean(reset);
       const finishedFlag = resetFlag ? false : Boolean(isFinished);
+      const hasExplicitPosition =
+        !resetFlag &&
+        !finishedFlag &&
+        bodyCurrentTime !== undefined &&
+        bodyCurrentTime !== null &&
+        Number.isFinite(Number(bodyCurrentTime));
       const cached = db.getBookCache(itemId);
-      let duration = cached?.duration || 0;
+      let duration = Number(bodyDuration || cached?.duration || 0);
 
       if (!duration) {
         try {
@@ -751,6 +796,10 @@ export function createApp({
         }
       }
 
+      const explicitCur = hasExplicitPosition ? Math.max(0, Number(bodyCurrentTime)) : 0;
+      const explicitPct = hasExplicitPosition && duration > 0
+        ? Math.max(0, Math.min(1, explicitCur / duration))
+        : 0;
       const finishedTs = finishedFlag ? Number(finishedAt) || Date.now() : null;
       const payload = finishedFlag
         ? {
@@ -761,14 +810,23 @@ export function createApp({
             hideFromContinueListening: false,
             finishedAt: finishedTs
           }
-        : {
-            isFinished: false,
-            progress: 0,
-            currentTime: 0,
-            duration,
-            hideFromContinueListening: resetFlag,
-            finishedAt: null
-          };
+        : hasExplicitPosition
+          ? {
+              isFinished: false,
+              progress: explicitPct,
+              currentTime: explicitCur,
+              duration,
+              hideFromContinueListening: false,
+              finishedAt: null
+            }
+          : {
+              isFinished: false,
+              progress: 0,
+              currentTime: 0,
+              duration,
+              hideFromContinueListening: resetFlag,
+              finishedAt: null
+            };
 
       await getAbsClient().updateProgress(req.session.absToken, itemId, payload);
 
@@ -793,10 +851,10 @@ export function createApp({
       res.json({
         progress: {
           isFinished: finishedFlag,
-          isInProgress: false,
+          isInProgress: hasExplicitPosition && (explicitPct >= 0.01 || explicitCur >= 60),
           hideFromContinueListening: resetFlag,
-          progress: finishedFlag ? 1 : 0,
-          currentTime: finishedFlag ? duration : 0,
+          progress: finishedFlag ? 1 : explicitPct,
+          currentTime: finishedFlag ? duration : explicitCur,
           duration,
           finishedAt: finishedTs,
           lastUpdate: Date.now()

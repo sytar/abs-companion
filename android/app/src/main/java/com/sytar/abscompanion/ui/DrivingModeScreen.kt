@@ -33,11 +33,13 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,11 +79,26 @@ fun DrivingModeScreen(
     onCycleSpeed: () -> Unit,
     onCycleSleep: () -> Unit
 ) {
-    // Keep screen awake while in Driving Mode
+    // Keep screen awake while actively playing; allow screen to sleep after 15 minutes paused
     val context = LocalContext.current
-    DisposableEffect(Unit) {
+    var keepScreenOn by remember { mutableStateOf(true) }
+
+    LaunchedEffect(state.playing) {
+        if (state.playing) {
+            keepScreenOn = true
+        } else {
+            delay(15 * 60 * 1000L)
+            keepScreenOn = false
+        }
+    }
+
+    DisposableEffect(keepScreenOn) {
         val window = (context as? Activity)?.window
-        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (keepScreenOn) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
         onDispose {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }

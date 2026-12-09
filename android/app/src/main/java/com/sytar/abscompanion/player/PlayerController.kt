@@ -316,7 +316,7 @@ class PlayerController(
                         )
                     }
 
-                    if (mc.isPlaying && now - lastSyncMs >= 20_000L) {
+                    if (mc.isPlaying && now - lastSyncMs >= 10_000L) {
                         syncNow(force = false)
                     }
                 }
@@ -351,14 +351,11 @@ class PlayerController(
         }
 
         // Prefer offline local download if present on device!
+        store.lastPlayedItemId = book.id
         val downloaded = store.getDownloadedBook(book.id)
         if (downloaded != null) {
-            val localPos = store.getLocalPosition(book.id)
-            val resumePos = when {
-                localPos >= 0.0 -> localPos
-                !book.progress.isFinished && book.progress.currentTime > 0 -> book.progress.currentTime
-                else -> 0.0
-            }
+            val serverTime = if (!book.progress.isFinished && book.progress.currentTime > 0) book.progress.currentTime else 0.0
+            val resumePos = resolveBestStartPosition(book, serverTime)
             val coverUri = downloaded.coverPath?.let { Uri.fromFile(File(it)).toString() }
                 ?: api.coverUrl(book.id)
 
@@ -404,8 +401,7 @@ class PlayerController(
                     title = t.title
                 )
             }
-            val localPos = store.getLocalPosition(book.id)
-            val startPos = if (session.currentTime > 0) session.currentTime else localPos.coerceAtLeast(0.0)
+            val startPos = resolveBestStartPosition(book, session.currentTime)
 
             startExoPlaylist(
                 itemId = book.id,
@@ -422,6 +418,21 @@ class PlayerController(
             _state.update {
                 it.copy(active = false, loading = false, error = err.message ?: "Playback failed")
             }
+        }
+    }
+
+    private fun resolveBestStartPosition(book: BookItemDto, serverTime: Double): Double {
+        val localPos = store.getLocalPosition(book.id)
+        val localTs = store.getLocalPositionUpdatedAt(book.id)
+        val serverTs = book.progress.lastUpdate ?: 0L
+        val hasPending = store.hasPendingProgress(book.id)
+
+        return when {
+            // If this phone has unsynced or strictly newer playback progress, never roll back to stale server time
+            localPos > 0.0 && (hasPending || localTs > serverTs + 2_000L || serverTime <= 0.0) -> localPos
+            serverTime > 0.0 -> serverTime
+            localPos > 0.0 -> localPos
+            else -> 0.0
         }
     }
 
@@ -611,20 +622,26 @@ class PlayerController(
         val itemId = st.itemId ?: return
         val now = System.currentTimeMillis()
         val listened = accumulatedListenedSec.toInt()
-        if (!force && !close && listened < 3 && now - lastSyncMs < 20_000L) return
+        if (!force && !close && listened < 3 && now - lastSyncMs < 10_000L) return
 
         accumulatedListenedSec = 0.0
         lastSyncMs = now
-        store.saveLocalPosition(itemId, st.currentTime)
+        store.saveLocalPosition(itemId, st.currentTime, now)
 
         val sid = st.sessionId
         if (sid != null) {
             val ok = runCatching {
-                if (close) api.closePlayback(sid, st.currentTime, listened, st.duration)
-                else api.syncPlayback(sid, st.currentTime, listened, st.duration)
+                if (close) api.closePlayback(sid, st.currentTime, listened, st.duration, itemId)
+                else api.syncPlayback(sid, st.currentTime, listened, st.duration, itemId)
             }.isSuccess
             if (ok) return
         }
+
+        // Direct progress fallback if playback session expired or was offline
+        val directOk = runCatching {
+            api.updateProgressPosition(itemId, st.currentTime, st.duration)
+        }.isSuccess
+        if (directOk) return
 
         // Queue progress for sync once reconnected to VPN
         store.enqueueSyncAction(

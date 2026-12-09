@@ -170,25 +170,54 @@ class CompanionApi(
         executeJson("/api/items/$itemId/progress", method = "POST", body = body)
     }
 
+    suspend fun updateProgressPosition(
+        itemId: String,
+        currentTime: Double,
+        duration: Double
+    ) {
+        val body = buildJsonObject {
+            put("isFinished", false)
+            put("reset", false)
+            put("logListen", false)
+            put("currentTime", currentTime)
+            put("duration", duration)
+        }
+        executeJson("/api/items/$itemId/progress", method = "POST", body = body)
+    }
+
     suspend fun startPlayback(itemId: String): PlaybackSessionResponse {
         val text = executeJson("/api/items/$itemId/play", method = "POST", body = buildJsonObject {})
         return json.decodeFromString(text)
     }
 
-    suspend fun syncPlayback(sessionId: String, currentTime: Double, timeListened: Int, duration: Double) {
+    suspend fun syncPlayback(
+        sessionId: String,
+        currentTime: Double,
+        timeListened: Int,
+        duration: Double,
+        itemId: String? = null
+    ) {
         val body = buildJsonObject {
             put("currentTime", currentTime)
             put("timeListened", timeListened)
             put("duration", duration)
+            if (!itemId.isNullOrBlank()) put("itemId", itemId)
         }
         executeJson("/api/playback/$sessionId/sync", method = "POST", body = body)
     }
 
-    suspend fun closePlayback(sessionId: String, currentTime: Double, timeListened: Int, duration: Double) {
+    suspend fun closePlayback(
+        sessionId: String,
+        currentTime: Double,
+        timeListened: Int,
+        duration: Double,
+        itemId: String? = null
+    ) {
         val body = buildJsonObject {
             put("currentTime", currentTime)
             put("timeListened", timeListened)
             put("duration", duration)
+            if (!itemId.isNullOrBlank()) put("itemId", itemId)
         }
         executeJson("/api/playback/$sessionId/close", method = "POST", body = body)
     }

@@ -96,6 +96,7 @@ import com.sytar.abscompanion.data.PendingSyncAction
 import com.sytar.abscompanion.player.PlayerController
 import com.sytar.abscompanion.ui.BookDetailScreen
 import com.sytar.abscompanion.ui.DrivingModeScreen
+import com.sytar.abscompanion.ui.ExpandedPlayerSheet
 import com.sytar.abscompanion.ui.SettingsScreen
 import com.sytar.abscompanion.ui.formatClock
 import com.sytar.abscompanion.ui.theme.AbsBg
@@ -187,6 +188,7 @@ private fun AbsCompanionRoot(
     var searchQuery by remember { mutableStateOf("") }
     var menuExpanded by remember { mutableStateOf(false) }
     var drivingMode by remember { mutableStateOf(false) }
+    var expandedPlayerOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     var pendingSyncCount by remember { mutableStateOf(store.loadPendingQueue().size) }
 
@@ -521,26 +523,27 @@ private fun AbsCompanionRoot(
         },
         bottomBar = {
             if (playerState.active) {
-                var barDragging by remember { mutableStateOf(false) }
-                var barDragPos by remember { mutableFloatStateOf(playerState.currentTime.toFloat()) }
-                val barShownPos = if (barDragging) barDragPos.toDouble() else playerState.currentTime
-                val speedTxt = if (playerState.playbackSpeed % 1f == 0f) {
-                    "${playerState.playbackSpeed.toInt()}×"
-                } else {
-                    "${playerState.playbackSpeed}×"
-                }
-
                 Surface(color = AbsBgDark, shadowElevation = 14.dp) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .clickable { expandedPlayerOpen = true }
                     ) {
-                        // Row 1: Book Info + Prominent Driving Mode Button + Close
+                        LinearProgressIndicator(
+                            progress = {
+                                if (playerState.duration > 0) {
+                                    (playerState.currentTime / playerState.duration).toFloat().coerceIn(0f, 1f)
+                                } else 0f
+                            },
+                            color = AbsGold,
+                            trackColor = AbsSurface2,
+                            modifier = Modifier.fillMaxWidth().height(3.dp)
+                        )
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
@@ -550,23 +553,12 @@ private fun AbsCompanionRoot(
                                     contentDescription = playerState.title,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
-                                        .size(46.dp)
+                                        .size(48.dp)
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(AbsSurface2)
-                                        .clickable {
-                                            val match = books.firstOrNull { it.id == playerState.itemId }
-                                            if (match != null) selectedBook = match
-                                        }
                                 )
                             }
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable {
-                                        val match = books.firstOrNull { it.id == playerState.itemId }
-                                        if (match != null) selectedBook = match
-                                    }
-                            ) {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     playerState.title,
                                     color = AbsText,
@@ -576,7 +568,7 @@ private fun AbsCompanionRoot(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    if (playerState.loading) "Starting playback…" else playerState.currentChapterTitle.ifBlank { playerState.author },
+                                    if (playerState.loading) "Starting playback…" else "${formatClock(playerState.currentTime)} · ${playerState.currentChapterTitle.ifBlank { playerState.author }}",
                                     color = AbsGold,
                                     fontSize = 12.sp,
                                     maxLines = 1,
@@ -594,102 +586,21 @@ private fun AbsCompanionRoot(
                                 modifier = Modifier.height(44.dp)
                             ) {
                                 Icon(Icons.Default.DirectionsCar, contentDescription = null, modifier = Modifier.size(20.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Drive", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.width(5.dp))
+                                Text("Drive", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             }
-                            IconButton(
-                                onClick = { scope.launch { playerController.stopAndClose() } },
-                                modifier = Modifier.size(44.dp)
-                            ) {
-                                Icon(Icons.Default.Close, contentDescription = "Close player", tint = AbsTextMuted, modifier = Modifier.size(22.dp))
-                            }
-                        }
-
-                        // Row 2: Scrubber + Timestamps
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(formatClock(barShownPos), color = AbsTextMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                            Slider(
-                                value = barShownPos.toFloat().coerceIn(0f, playerState.duration.toFloat().coerceAtLeast(1f)),
-                                onValueChange = {
-                                    barDragging = true
-                                    barDragPos = it
-                                },
-                                onValueChangeFinished = {
-                                    barDragging = false
-                                    playerController.seekToGlobal(barDragPos.toDouble())
-                                },
-                                valueRange = 0f..playerState.duration.toFloat().coerceAtLeast(1f),
-                                colors = SliderDefaults.colors(
-                                    thumbColor = AbsGold,
-                                    activeTrackColor = AbsGold,
-                                    inactiveTrackColor = AbsSurface2
-                                ),
-                                modifier = Modifier.weight(1f).height(28.dp)
-                            )
-                            Text(
-                                "-${formatClock((playerState.duration - barShownPos).coerceAtLeast(0.0))}",
-                                color = AbsTextMuted,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-
-                        // Row 3: Large, Easy-to-Tap Playback Controls
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Button(
-                                onClick = { playerController.seekBy(-15.0) },
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = AbsSurface, contentColor = AbsText),
-                                modifier = Modifier.weight(1f).height(48.dp)
-                            ) {
-                                Icon(Icons.Default.Replay10, contentDescription = "Back 15s", modifier = Modifier.size(20.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("-15s", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            }
-
                             Button(
                                 onClick = { playerController.togglePlayPause() },
                                 shape = CircleShape,
                                 contentPadding = PaddingValues(0.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = AbsGold, contentColor = Color(0xFF18140E)),
-                                modifier = Modifier.size(54.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     if (playerState.playing) Icons.Default.Pause else Icons.Default.PlayArrow,
                                     contentDescription = if (playerState.playing) "Pause" else "Play",
-                                    modifier = Modifier.size(30.dp)
+                                    modifier = Modifier.size(26.dp)
                                 )
-                            }
-
-                            Button(
-                                onClick = { playerController.seekBy(30.0) },
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = AbsSurface, contentColor = AbsText),
-                                modifier = Modifier.weight(1f).height(48.dp)
-                            ) {
-                                Text("+30s", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                Spacer(Modifier.width(4.dp))
-                                Icon(Icons.Default.Forward30, contentDescription = "Forward 30s", modifier = Modifier.size(20.dp))
-                            }
-
-                            Button(
-                                onClick = { playerController.cycleSpeed() },
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = AbsSurface2, contentColor = AbsText),
-                                modifier = Modifier.height(48.dp)
-                            ) {
-                                Text(speedTxt, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -707,7 +618,7 @@ private fun AbsCompanionRoot(
                     reconnecting = reconnecting,
                     pendingSyncCount = pendingSyncCount,
                     downloadedCount = downloadedIds.size,
-                    versionName = "1.0.3",
+                    versionName = "1.0.4",
                     onBack = { settingsOpen = false },
                     onForceSync = {
                         scope.launch {
@@ -752,7 +663,10 @@ private fun AbsCompanionRoot(
                     isDownloaded = isDl,
                     downloadFraction = downloadProgress[activeBook.id],
                     onBack = { selectedBook = null },
-                    onPlay = { scope.launch { playerController.playBook(activeBook) } },
+                    onPlay = {
+                        expandedPlayerOpen = true
+                        scope.launch { playerController.playBook(activeBook) }
+                    },
                     onDownload = {
                         scope.launch {
                             val res = playerController.downloadBook(activeBook)
@@ -949,7 +863,10 @@ private fun AbsCompanionRoot(
                                     }
                                 }
                                 IconButton(
-                                    onClick = { scope.launch { playerController.playBook(book) } },
+                                    onClick = {
+                                        expandedPlayerOpen = true
+                                        scope.launch { playerController.playBook(book) }
+                                    },
                                     modifier = Modifier
                                         .clip(CircleShape)
                                         .background(if (isPlayingThis) AbsGold else AbsSurface2)
@@ -968,6 +885,40 @@ private fun AbsCompanionRoot(
             }
         }
         }
+    }
+
+    if (expandedPlayerOpen && playerState.active) {
+        ExpandedPlayerSheet(
+            state = playerState,
+            onCollapse = { expandedPlayerOpen = false },
+            onOpenDrivingMode = {
+                expandedPlayerOpen = false
+                drivingMode = true
+            },
+            onOpenBookDetails = {
+                expandedPlayerOpen = false
+                val match = books.firstOrNull { it.id == playerState.itemId }
+                if (match != null) {
+                    settingsOpen = false
+                    selectedBook = match
+                    selectedBookDetail = null
+                    scope.launch {
+                        selectedBookDetail = runCatching { api.bookDetail(match.id) }.getOrNull()
+                    }
+                }
+            },
+            onTogglePlay = { playerController.togglePlayPause() },
+            onSeekBy = { playerController.seekBy(it) },
+            onSeekTo = { playerController.seekToGlobal(it) },
+            onPrevChapter = { playerController.jumpChapter(-1) },
+            onNextChapter = { playerController.jumpChapter(1) },
+            onCycleSpeed = { playerController.cycleSpeed() },
+            onCycleSleep = { playerController.cycleSleepTimer() },
+            onStopAndClose = {
+                expandedPlayerOpen = false
+                scope.launch { playerController.stopAndClose() }
+            }
+        )
     }
 }
 

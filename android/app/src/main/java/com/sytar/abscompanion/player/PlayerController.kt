@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -247,23 +248,48 @@ class PlayerController(
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            val mc = controller
             val now = System.currentTimeMillis()
             if (isPlaying) {
                 lastTickMs = now
             } else if (lastTickMs > 0L) {
                 accumulatedListenedSec += ((now - lastTickMs) / 1000.0).coerceIn(0.0, 60.0)
                 lastTickMs = 0L
-                scope.launch { syncNow(force = true) }
+                // Only sync if we have a valid non-zero position (never sync 0 after a network error)
+                if (_state.value.currentTime > 1.0 && mc?.playerError == null) {
+                    scope.launch { syncNow(force = true) }
+                }
             }
             _state.update { it.copy(playing = isPlaying) }
         }
 
+        override fun onPlayerError(error: PlaybackException) {
+            // Preserve the last known good position — never let a VPN/network drop reset progress to 0
+            val preservedPos = _state.value.currentTime
+            lastTickMs = 0L
+            _state.update {
+                it.copy(
+                    playing = false,
+                    error = "Connection lost — saved position at ${formatTimeShort(preservedPos)}. Reconnect VPN and tap Play to resume."
+                )
+            }
+        }
+
         override fun onPlaybackStateChanged(playbackState: Int) {
-            if (playbackState == Player.STATE_ENDED) {
+            val mc = controller
+            if (playbackState == Player.STATE_ENDED && mc?.playerError == null && _state.value.duration > 0) {
                 _state.update { it.copy(playing = false, currentTime = it.duration) }
                 scope.launch { syncNow(force = true) }
             }
         }
+    }
+
+    private fun formatTimeShort(sec: Double): String {
+        val s = sec.toLong().coerceAtLeast(0L)
+        val h = s / 3600
+        val m = (s % 3600) / 60
+        val r = s % 60
+        return if (h > 0) "%d:%02d:%02d".format(h, m, r) else "%d:%02d".format(m, r)
     }
 
     private fun startPolling() {
@@ -272,11 +298,21 @@ class PlayerController(
             while (isActive) {
                 val mc = controller
                 val st = _state.value
-                if (mc != null && st.active && tracks.isNotEmpty()) {
-                    val idx = mc.currentMediaItemIndex.coerceIn(0, tracks.lastIndex)
+                val playerHealthy = mc != null &&
+                    mc.playerError == null &&
+                    mc.playbackState != Player.STATE_IDLE &&
+                    !st.loading
+
+                if (playerHealthy && st.active && tracks.isNotEmpty()) {
+                    val idx = mc!!.currentMediaItemIndex.coerceIn(0, tracks.lastIndex)
                     val track = tracks[idx]
-                    val globalPos = (track.startOffset + (mc.currentPosition.coerceAtLeast(0L) / 1000.0))
+                    val rawPos = (track.startOffset + (mc.currentPosition.coerceAtLeast(0L) / 1000.0))
                         .coerceIn(0.0, st.duration.coerceAtLeast(1.0))
+
+                    // Extra safety guard: if ExoPlayer suddenly reports ~0 while buffering/recovering
+                    // from a position > 15s, keep our last known good position instead of wiping to 0!
+                    val suspiciousZeroDrop = rawPos < 2.0 && st.currentTime > 15.0 && mc.playbackState != Player.STATE_READY
+                    val globalPos = if (suspiciousZeroDrop) st.currentTime else rawPos
 
                     val now = System.currentTimeMillis()
                     if (mc.isPlaying) {
@@ -286,7 +322,9 @@ class PlayerController(
                         lastTickMs = now
                     }
 
-                    st.itemId?.let { store.saveLocalPosition(it, globalPos) }
+                    if (!suspiciousZeroDrop && globalPos > 1.0) {
+                        st.itemId?.let { store.saveLocalPosition(it, globalPos) }
+                    }
 
                     // Check sleep timer
                     val endAt = sleepEndsAtMs
@@ -525,7 +563,21 @@ class PlayerController(
 
     fun togglePlayPause() {
         val mc = controller ?: return
-        if (mc.isPlaying) mc.pause() else mc.play()
+        val st = _state.value
+        if (mc.isPlaying) {
+            mc.pause()
+        } else if (mc.playerError != null || mc.playbackState == Player.STATE_IDLE) {
+            // Recover cleanly from a VPN/network drop at the preserved timestamp (never 0!)
+            if (tracks.isNotEmpty() && st.active) {
+                val (idx, localSec) = findTrackForGlobalTime(st.currentTime)
+                mc.seekTo(idx, (localSec * 1000.0).toLong())
+                mc.prepare()
+                mc.play()
+                _state.update { it.copy(error = null) }
+            }
+        } else {
+            mc.play()
+        }
     }
 
     fun seekBy(deltaSec: Double) {
@@ -620,6 +672,9 @@ class PlayerController(
     suspend fun syncNow(force: Boolean = false, close: Boolean = false) {
         val st = _state.value
         val itemId = st.itemId ?: return
+        // Never automatically sync or queue a 0-second position (explicit resets use Reset Progress)
+        if (st.currentTime <= 1.0) return
+
         val now = System.currentTimeMillis()
         val listened = accumulatedListenedSec.toInt()
         if (!force && !close && listened < 3 && now - lastSyncMs < 10_000L) return

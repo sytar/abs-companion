@@ -643,7 +643,7 @@ export function createApp({
           duration: dur
         });
       } catch (err) {
-        if (!targetItemId) throw err;
+        if (!targetItemId || cur <= 1) throw err;
         const pct = dur > 0 ? Math.max(0, Math.min(1, cur / dur)) : 0;
         await getAbsClient().updateProgress(req.session.absToken, targetItemId, {
           isFinished: dur > 0 && cur >= dur - 2,
@@ -782,7 +782,8 @@ export function createApp({
         !finishedFlag &&
         bodyCurrentTime !== undefined &&
         bodyCurrentTime !== null &&
-        Number.isFinite(Number(bodyCurrentTime));
+        Number.isFinite(Number(bodyCurrentTime)) &&
+        Number(bodyCurrentTime) > 1;
       const cached = db.getBookCache(itemId);
       let duration = Number(bodyDuration || cached?.duration || 0);
 

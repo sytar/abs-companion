@@ -229,7 +229,11 @@ private fun AbsCompanionRoot(
                 when (action.kind) {
                     "rating" -> api.saveRating(action.itemId, action.rating, action.review, action.isPrivate)
                     "finished" -> api.updateProgress(action.itemId, action.isFinished, action.reset, action.isFinished)
-                    "progress" -> api.updateProgressPosition(action.itemId, action.currentTime, action.duration)
+                    "progress" -> {
+                        if (action.currentTime > 1.0) {
+                            api.updateProgressPosition(action.itemId, action.currentTime, action.duration)
+                        }
+                    }
                 }
             }.isSuccess
             if (ok) synced += 1 else remaining.add(action)
@@ -703,7 +707,7 @@ private fun AbsCompanionRoot(
                     reconnecting = reconnecting,
                     pendingSyncCount = pendingSyncCount,
                     downloadedCount = downloadedIds.size,
-                    versionName = "1.0.2",
+                    versionName = "1.0.3",
                     onBack = { settingsOpen = false },
                     onForceSync = {
                         scope.launch {

@@ -24,6 +24,7 @@ import com.sytar.abscompanion.data.DownloadedTrack
 import com.sytar.abscompanion.data.OfflineStore
 import com.sytar.abscompanion.data.PendingSyncAction
 import com.sytar.abscompanion.data.PersistedTrack
+import com.sytar.abscompanion.data.RecoveryBookmark
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -63,6 +64,7 @@ data class PlayerUiState(
     val currentChapterTitle: String = "",
     val sleepMinutesRemaining: Int? = null,
     val sleepEndOfChapter: Boolean = false,
+    val recoveryBookmarkSec: Double? = null,
     val error: String? = null
 )
 
@@ -264,13 +266,24 @@ class PlayerController(
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            // Preserve the last known good position — never let a VPN/network drop reset progress to 0
-            val preservedPos = _state.value.currentTime
+            // Save a dedicated local recovery bookmark so reconnect always resumes at this exact spot
+            val st = _state.value
+            val preservedPos = st.currentTime
             lastTickMs = 0L
+            if (st.itemId != null && preservedPos > 1.0) {
+                store.saveRecoveryBookmark(
+                    RecoveryBookmark(
+                        itemId = st.itemId,
+                        positionSec = preservedPos,
+                        chapterTitle = st.currentChapterTitle
+                    )
+                )
+            }
             _state.update {
                 it.copy(
                     playing = false,
-                    error = "Connection lost — saved position at ${formatTimeShort(preservedPos)}. Reconnect VPN and tap Play to resume."
+                    recoveryBookmarkSec = preservedPos.takeIf { p -> p > 1.0 },
+                    error = "Connection lost — recovery bookmark saved at ${formatTimeShort(preservedPos)}. Tap Play after reconnecting."
                 )
             }
         }
@@ -460,13 +473,19 @@ class PlayerController(
     }
 
     private fun resolveBestStartPosition(book: BookItemDto, serverTime: Double): Double {
+        // 1. Highest priority: dedicated disconnect recovery bookmark on this phone
+        val recovery = store.getRecoveryBookmark(book.id)
+        if (recovery != null && recovery.positionSec > 1.0) {
+            return recovery.positionSec
+        }
+
         val localPos = store.getLocalPosition(book.id)
         val localTs = store.getLocalPositionUpdatedAt(book.id)
         val serverTs = book.progress.lastUpdate ?: 0L
         val hasPending = store.hasPendingProgress(book.id)
 
         return when {
-            // If this phone has unsynced or strictly newer playback progress, never roll back to stale server time
+            // 2. If this phone has unsynced or strictly newer playback progress, never roll back to stale server time
             localPos > 0.0 && (hasPending || localTs > serverTs + 2_000L || serverTime <= 0.0) -> localPos
             serverTime > 0.0 -> serverTime
             localPos > 0.0 -> localPos
@@ -556,6 +575,7 @@ class PlayerController(
                 playbackSpeed = speed,
                 chapters = chapters,
                 currentChapterTitle = findChapterForTime(chapters, startTime)?.title ?: author,
+                recoveryBookmarkSec = store.getRecoveryBookmark(itemId)?.positionSec,
                 error = null
             )
         }
@@ -567,13 +587,15 @@ class PlayerController(
         if (mc.isPlaying) {
             mc.pause()
         } else if (mc.playerError != null || mc.playbackState == Player.STATE_IDLE) {
-            // Recover cleanly from a VPN/network drop at the preserved timestamp (never 0!)
+            // Recover cleanly from a VPN/network drop using the recovery bookmark (or preserved timestamp)
             if (tracks.isNotEmpty() && st.active) {
-                val (idx, localSec) = findTrackForGlobalTime(st.currentTime)
+                val recoverySec = st.itemId?.let { store.getRecoveryBookmark(it)?.positionSec }
+                val resumePos = recoverySec?.takeIf { it > 1.0 } ?: st.currentTime
+                val (idx, localSec) = findTrackForGlobalTime(resumePos)
                 mc.seekTo(idx, (localSec * 1000.0).toLong())
                 mc.prepare()
                 mc.play()
-                _state.update { it.copy(error = null) }
+                _state.update { it.copy(currentTime = resumePos, error = null) }
             }
         } else {
             mc.play()
@@ -689,14 +711,27 @@ class PlayerController(
                 if (close) api.closePlayback(sid, st.currentTime, listened, st.duration, itemId)
                 else api.syncPlayback(sid, st.currentTime, listened, st.duration, itemId)
             }.isSuccess
-            if (ok) return
+            if (ok) {
+                // Server is now synced with our resumed position — clear any disconnect recovery bookmark
+                if (st.playing && store.getRecoveryBookmark(itemId) != null) {
+                    store.clearRecoveryBookmark(itemId)
+                    _state.update { it.copy(recoveryBookmarkSec = null) }
+                }
+                return
+            }
         }
 
         // Direct progress fallback if playback session expired or was offline
         val directOk = runCatching {
             api.updateProgressPosition(itemId, st.currentTime, st.duration)
         }.isSuccess
-        if (directOk) return
+        if (directOk) {
+            if (st.playing && store.getRecoveryBookmark(itemId) != null) {
+                store.clearRecoveryBookmark(itemId)
+                _state.update { it.copy(recoveryBookmarkSec = null) }
+            }
+            return
+        }
 
         // Queue progress for sync once reconnected to VPN
         store.enqueueSyncAction(

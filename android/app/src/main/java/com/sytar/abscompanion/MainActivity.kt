@@ -618,7 +618,7 @@ private fun AbsCompanionRoot(
                     reconnecting = reconnecting,
                     pendingSyncCount = pendingSyncCount,
                     downloadedCount = downloadedIds.size,
-                    versionName = "1.0.4",
+                    versionName = "1.0.5",
                     onBack = { settingsOpen = false },
                     onForceSync = {
                         scope.launch {

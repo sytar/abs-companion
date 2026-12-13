@@ -196,6 +196,14 @@ fun ExpandedPlayerSheet(
                             fontWeight = FontWeight.SemiBold
                         )
                     }
+                    state.recoveryBookmarkSec?.let { recSec ->
+                        Text(
+                            text = "Recovery bookmark: ${formatClock(recSec)}",
+                            color = AbsGold,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
 

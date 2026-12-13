@@ -208,3 +208,11 @@ data class ActivePlaybackSnapshot(
     val chapters: List<ChapterDto> = emptyList(),
     val tracks: List<PersistedTrack> = emptyList()
 )
+
+@Serializable
+data class RecoveryBookmark(
+    val itemId: String,
+    val positionSec: Double,
+    val chapterTitle: String = "",
+    val savedAtMs: Long = System.currentTimeMillis()
+)

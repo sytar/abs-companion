@@ -17,6 +17,7 @@ class OfflineStore(context: Context) {
     private val cacheFile = File(appContext.filesDir, "library_cache.json")
     private val queueFile = File(appContext.filesDir, "pending_sync_queue.json")
     private val activePlaybackFile = File(appContext.filesDir, "active_playback.json")
+    private val recoveryBookmarksFile = File(appContext.filesDir, "recovery_bookmarks.json")
     private val downloadsRoot = File(appContext.filesDir, "downloads")
 
     var serverUrl: String
@@ -144,5 +145,30 @@ class OfflineStore(context: Context) {
 
     fun clearActivePlayback() {
         runCatching { activePlaybackFile.delete() }
+    }
+
+    private fun loadRecoveryMap(): MutableMap<String, RecoveryBookmark> {
+        if (!recoveryBookmarksFile.exists()) return mutableMapOf()
+        return runCatching {
+            json.decodeFromString<Map<String, RecoveryBookmark>>(recoveryBookmarksFile.readText()).toMutableMap()
+        }.getOrDefault(mutableMapOf())
+    }
+
+    fun saveRecoveryBookmark(bookmark: RecoveryBookmark) {
+        if (bookmark.positionSec <= 1.0) return
+        val map = loadRecoveryMap()
+        map[bookmark.itemId] = bookmark
+        runCatching { recoveryBookmarksFile.writeText(json.encodeToString<Map<String, RecoveryBookmark>>(map)) }
+    }
+
+    fun getRecoveryBookmark(itemId: String): RecoveryBookmark? {
+        return loadRecoveryMap()[itemId]?.takeIf { it.positionSec > 1.0 }
+    }
+
+    fun clearRecoveryBookmark(itemId: String) {
+        val map = loadRecoveryMap()
+        if (map.remove(itemId) != null) {
+            runCatching { recoveryBookmarksFile.writeText(json.encodeToString<Map<String, RecoveryBookmark>>(map)) }
+        }
     }
 }

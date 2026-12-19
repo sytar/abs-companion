@@ -396,8 +396,8 @@ export function renderYearReviewView(root, { data, subView = 'habits', onChangeS
               .map(([lbl, hrs]) => {
                 const pct = Math.round((hrs / maxTod) * 100);
                 return `
-                  <div class="bar-row">
-                    <span class="bar-label" style="width:130px;">${lbl}</span>
+                  <div class="bar-row bar-row-wide">
+                    <span class="bar-label" title="${escapeHtml(lbl)}">${lbl}</span>
                     <div class="bar-track"><div class="bar-fill" style="width:${pct}%; background:var(--accent);"></div></div>
                     <span class="bar-val">${hrs}h</span>
                   </div>`;
@@ -417,10 +417,10 @@ export function renderYearReviewView(root, { data, subView = 'habits', onChangeS
                   .map((d) => {
                     const pct = Math.round(((d.hours || 0) / maxDev) * 100);
                     return `
-                      <div class="bar-row">
-                        <span class="bar-label" style="width:160px;">${escapeHtml(d.name)}</span>
+                      <div class="bar-row bar-row-device">
+                        <span class="bar-label" title="${escapeHtml(d.name)}">${escapeHtml(d.name)}</span>
                         <div class="bar-track"><div class="bar-fill" style="width:${pct}%; background:var(--green);"></div></div>
-                        <span class="bar-val" style="width:92px;">${d.hours}h (${d.sessions})</span>
+                        <span class="bar-val">${d.hours}h (${d.sessions})</span>
                       </div>`;
                   })
                   .join('')}

@@ -63,7 +63,7 @@ const state = {
   statsYear: 'all',
   statsData: null,
   yearReviewYear: new Date().getFullYear(),
-  yearReviewSubView: 'habits', // habits | books
+  yearReviewSubView: 'poster', // poster | habits | books
   yearReviewData: null,
   settingsData: null
 };

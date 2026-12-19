@@ -1271,6 +1271,55 @@ export function createApp({
           return { itemId, title: b?.title || itemId, author: b?.author || '', count };
         });
 
+      // Collect up to 10 distinct showcase book covers for the infographic hero mosaic
+      const showcaseCovers = [];
+      const seenShowcase = new Set();
+      const pushShowcase = (itemId, extra = {}) => {
+        if (!itemId || seenShowcase.has(itemId) || showcaseCovers.length >= 10) return;
+        const b = bookCacheMap.get(itemId);
+        seenShowcase.add(itemId);
+        showcaseCovers.push({
+          itemId,
+          title: extra.title || b?.title || itemId,
+          author: extra.author || b?.author || '',
+          rating: extra.rating ?? null
+        });
+      };
+
+      for (const hItem of hallOfFame) pushShowcase(hItem.itemId, hItem);
+      const sortedYearListens = [...yearListens].sort((a, b) => Number(b.finished_at || 0) - Number(a.finished_at || 0));
+      for (const l of sortedYearListens) pushShowcase(l.item_id);
+      const sessionSecByBook = new Map();
+      for (const s of yearSessions) {
+        if (!s.libraryItemId) continue;
+        sessionSecByBook.set(s.libraryItemId, (sessionSecByBook.get(s.libraryItemId) || 0) + Math.max(0, Number(s.timeListening || 0)));
+      }
+      for (const [itemId] of Array.from(sessionSecByBook.entries()).sort((a, b) => b[1] - a[1])) {
+        pushShowcase(itemId);
+      }
+      for (const cItem of communityStats.topRated || []) {
+        pushShowcase(cItem.itemId, { title: cItem.title, author: cItem.author, rating: cItem.rating });
+      }
+
+      // Secondary collage covers (up to 8 books finished/listened in targetYear)
+      const recentFinishedCovers = [];
+      const seenRecent = new Set();
+      const pushRecent = (itemId, extra = {}) => {
+        if (!itemId || seenRecent.has(itemId) || recentFinishedCovers.length >= 8) return;
+        const b = bookCacheMap.get(itemId);
+        seenRecent.add(itemId);
+        recentFinishedCovers.push({
+          itemId,
+          title: extra.title || b?.title || itemId,
+          author: extra.author || b?.author || ''
+        });
+      };
+      for (const l of sortedYearListens) pushRecent(l.item_id);
+      for (const [itemId] of Array.from(sessionSecByBook.entries()).sort((a, b) => b[1] - a[1])) {
+        pushRecent(itemId);
+      }
+      for (const hItem of hallOfFame) pushRecent(hItem.itemId, hItem);
+
       const peakMonthIdx = monthlyFinishes.reduce(
         (best, val, idx) => (val > monthlyFinishes[best] ? idx : best),
         0
@@ -1328,6 +1377,8 @@ export function createApp({
           criticBadge,
           ratingDistribution: ratingBins,
           hallOfFame,
+          showcaseCovers,
+          recentFinishedCovers,
           topAuthors: mapToRanked(authorMap),
           topNarrators: mapToRanked(narratorMap),
           topSeries: mapToRanked(seriesMap),

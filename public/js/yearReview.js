@@ -295,7 +295,7 @@ function openStoryOverlay(data, onOpenBook) {
   draw();
 }
 
-export function renderYearReviewView(root, { data, subView = 'habits', onChangeSubView, onChangeYear, onBackToStats, onOpenBook }) {
+export function renderYearReviewView(root, { data, subView = 'poster', onChangeSubView, onChangeYear, onBackToStats, onOpenBook }) {
   if (!data) {
     root.innerHTML = `<div class="page-pad"><div class="empty-state">Unable to load Year in Review.</div></div>`;
     return;
@@ -303,6 +303,261 @@ export function renderYearReviewView(root, { data, subView = 'habits', onChangeS
 
   const h = data.habits;
   const b = data.books;
+  const isPoster = subView === 'poster';
+
+  const posterHtml = () => {
+    const hoursShown = h.totalHours > 0 ? h.totalHours : b.totalBookHours;
+    const showcase = (b.showcaseCovers && b.showcaseCovers.length > 0 ? b.showcaseCovers : b.hallOfFame || []).slice(0, 10);
+    const recentCovers = (b.recentFinishedCovers && b.recentFinishedCovers.length > 0 ? b.recentFinishedCovers : showcase).slice(0, 8);
+
+    const dotPalette = ['#e07b39', '#f5b82e', '#1f8a9c', '#58c272', '#8b6bd6'];
+    const dotsHtml = (count) =>
+      Array.from({ length: count }, (_, i) => `<span class="yr-dot" style="background:${dotPalette[i % dotPalette.length]};"></span>`).join('');
+
+    const coverTile = (item, cls = '') => `
+      <button type="button" class="yr-mosaic-tile ${cls}" data-item-id="${escapeHtml(item.itemId)}" title="${escapeHtml(item.title)}${item.author ? ` — ${escapeHtml(item.author)}` : ''}">
+        <img src="/api/abs/cover/${encodeURIComponent(item.itemId)}" alt="${escapeHtml(item.title)}" loading="lazy" onerror="this.style.opacity='0.15';" />
+        ${item.rating ? `<span class="yr-mosaic-star">★ ${formatRatingNumber(item.rating)}</span>` : ''}
+      </button>
+    `;
+
+    // Build NoveList-style 1 large left + 8 center (4x2) + 1 large right mosaic
+    let heroMosaicInner = '';
+    if (showcase.length === 0) {
+      heroMosaicInner = `<div class="muted" style="text-align:center; padding:28px 12px;">Rate or finish books in ${data.year} to fill your cover showcase!</div>`;
+    } else if (showcase.length >= 3) {
+      const leftHero = showcase[0];
+      const rightHero = showcase[1];
+      const midBooks = showcase.slice(2, 10);
+      heroMosaicInner = `
+        <div class="yr-mosaic-grid">
+          <div class="yr-mosaic-side">${coverTile(leftHero, 'yr-mosaic-hero')}</div>
+          <div class="yr-mosaic-center">
+            ${midBooks.map((it) => coverTile(it)).join('')}
+          </div>
+          <div class="yr-mosaic-side">${coverTile(rightHero, 'yr-mosaic-hero')}</div>
+        </div>
+      `;
+    } else {
+      heroMosaicInner = `
+        <div class="yr-mosaic-simple">
+          ${showcase.map((it) => coverTile(it, 'yr-mosaic-hero')).join('')}
+        </div>
+      `;
+    }
+
+    const topAuthors = (b.topAuthors || []).slice(0, 5);
+    const peakMonthName =
+      h.peakHoursMonth !== null && h.peakHoursMonth !== undefined
+        ? MONTHS[h.peakHoursMonth]
+        : b.peakMonth !== null && b.peakMonth !== undefined
+          ? MONTHS[b.peakMonth]
+          : null;
+
+    const highlightsList = [
+      h.listenerPersonality?.title
+        ? `<strong>${escapeHtml(h.listenerPersonality.title)}</strong> — ${escapeHtml(h.listenerPersonality.desc)}`
+        : null,
+      h.longestStreak > 0
+        ? `<strong>${h.longestStreak}-day longest streak</strong> across ${h.activeDays} active listening days`
+        : null,
+      h.biggestDay
+        ? `Biggest binge day: <strong>${h.biggestDay.hours}h</strong> on ${escapeHtml(h.biggestDay.date)}`
+        : null,
+      h.favoriteDay
+        ? `Favorite day of the week: <strong>${escapeHtml(h.favoriteDay)}</strong>`
+        : null,
+      peakMonthName
+        ? `Peak listening month: <strong>${peakMonthName} ${data.year}</strong>`
+        : null
+    ].filter(Boolean);
+
+    const narratorsAndSeries = [
+      ...(b.topNarrators || []).slice(0, 3).map((n) => `Narrator: <strong>${escapeHtml(n.name)}</strong> (${n.books} book${n.books === 1 ? '' : 's'})`),
+      ...(b.topSeries || []).slice(0, 3).map((s) => `Series: <strong>${escapeHtml(s.name)}</strong> (${s.books} book${s.books === 1 ? '' : 's'})`)
+    ];
+
+    return `
+      <article class="yr-poster">
+        <!-- Brand & Dot Strip -->
+        <div class="yr-poster-masthead">
+          <div class="yr-poster-brand">
+            <img src="/favicon.svg?v=2" alt="" class="yr-poster-logo" />
+            <span>ABS Companion</span>
+          </div>
+          <div class="yr-dot-strip" aria-hidden="true">${dotsHtml(22)}</div>
+        </div>
+
+        <!-- Bold Year in Review Banner -->
+        <div class="yr-poster-hero-bar">
+          <span class="yr-poster-year">${data.year}</span>
+          <span class="yr-poster-divider" aria-hidden="true"></span>
+          <div class="yr-poster-headline">
+            <span class="yr-poster-headline-main">YEAR IN REVIEW</span>
+            <span class="yr-poster-headline-user">@${escapeHtml(data.username || 'listener')}</span>
+          </div>
+        </div>
+
+        <!-- Band 1: Top Showcase Mosaic (1 large + 8 center + 1 large) -->
+        <section class="yr-poster-band">
+          <div class="yr-poster-band-bar yr-bar-purple">Top Books &amp; Favorites of ${data.year}</div>
+          <div class="yr-poster-band-body yr-bg-tint-purple">
+            ${heroMosaicInner}
+          </div>
+        </section>
+
+        <!-- Band 2: Two-Column Illustrated Editorial Callouts -->
+        <section class="yr-poster-two-col">
+          <div class="yr-poster-col">
+            <div class="yr-poster-col-head">
+              <h3 class="yr-col-title yr-txt-orange">TOP FIVE<br />AUTHORS</h3>
+              <svg class="yr-illo" viewBox="0 0 110 56" fill="none" aria-hidden="true">
+                <path d="M6 42 C24 52, 42 18, 56 30 C66 38, 50 48, 46 38 C42 26, 68 18, 82 22" stroke="#e07b39" stroke-width="2" stroke-dasharray="4 4" stroke-linecap="round"/>
+                <path d="M84 22 L106 12 L94 34 L89 25 Z" fill="#e07b39"/>
+                <path d="M89 25 L106 12 L92 27 Z" fill="#f5b82e"/>
+              </svg>
+            </div>
+            ${
+              topAuthors.length === 0
+                ? `<p class="muted" style="margin:0;">Finish books in ${data.year} to see your top authors here.</p>`
+                : `<ul class="yr-bullet-list yr-bullets-orange">
+                    ${topAuthors
+                      .map(
+                        (a) =>
+                          `<li><strong>${escapeHtml(a.name)}</strong> <span class="muted">(${a.books} book${a.books === 1 ? '' : 's'} · ${a.hours}h)</span></li>`
+                      )
+                      .join('')}
+                  </ul>`
+            }
+          </div>
+
+          <div class="yr-poster-col yr-poster-col-sep">
+            <div class="yr-poster-col-head">
+              <h3 class="yr-col-title yr-txt-green">LISTENING<br />HIGHLIGHTS</h3>
+              <svg class="yr-illo" viewBox="0 0 74 58" fill="none" aria-hidden="true">
+                <path d="M18 32 L48 16 L54 44 L22 38 Z" fill="#58c272"/>
+                <rect x="13" y="30" width="9" height="10" rx="2" fill="#3a8a4e"/>
+                <path d="M24 39 L28 50 L21 51 L18 39 Z" fill="#3a8a4e"/>
+                <path d="M58 22 L68 17 M60 30 L71 30 M58 38 L68 43" stroke="#f5b82e" stroke-width="2.5" stroke-linecap="round"/>
+              </svg>
+            </div>
+            ${
+              highlightsList.length === 0
+                ? `<p class="muted" style="margin:0;">Connect Audiobookshelf history in Settings to unlock daily listening highlights.</p>`
+                : `<ul class="yr-bullet-list yr-bullets-green">
+                    ${highlightsList.map((line) => `<li>${line}</li>`).join('')}
+                  </ul>`
+            }
+          </div>
+        </section>
+
+        <!-- Band 3: Asymmetric Collage + Big Number Infographic Callouts -->
+        <section class="yr-poster-split">
+          <div class="yr-poster-split-left">
+            <div class="yr-poster-band-bar yr-bar-blue">Books Finished &amp; Listened in ${data.year}</div>
+            <div class="yr-poster-band-body yr-bg-tint-blue">
+              ${
+                recentCovers.length === 0
+                  ? `<div class="muted" style="text-align:center; padding:24px 10px;">No finished books logged yet for ${data.year}.</div>`
+                  : `<div class="yr-collage-8">
+                      ${recentCovers.map((it) => coverTile(it)).join('')}
+                    </div>`
+              }
+            </div>
+          </div>
+
+          <div class="yr-poster-split-right">
+            <div class="yr-stat-callout">
+              <div class="yr-stat-callout-copy">
+                <div class="yr-big-num yr-txt-teal">${hoursShown}h</div>
+                <div class="yr-stat-desc">
+                  Hours listened in ${data.year} — about <strong>${h.totalDaysEquivalent} full days</strong> across ${h.sessionsCount || b.totalListens} sessions
+                </div>
+              </div>
+              <svg class="yr-stat-svg" viewBox="0 0 64 74" fill="none" aria-hidden="true">
+                <rect x="6" y="4" width="52" height="66" rx="7" fill="#176d7c"/>
+                <rect x="12" y="12" width="40" height="46" rx="3" fill="#1f2a2e"/>
+                <circle cx="32" cy="35" r="14" fill="#2aa3b8"/>
+                <path d="M32 35 L32 21 A14 14 0 0 1 44 42 Z" fill="#f5b82e"/>
+                <circle cx="32" cy="64" r="2.5" fill="#9dd7e0"/>
+              </svg>
+            </div>
+
+            <div class="yr-stat-callout yr-stat-callout-books">
+              <svg class="yr-stat-svg yr-spines-svg" viewBox="0 0 64 72" fill="none" aria-hidden="true">
+                <rect x="4" y="10" width="14" height="56" rx="3" fill="#e07b39"/>
+                <rect x="7" y="18" width="8" height="3" rx="1" fill="#fff2d6"/>
+                <rect x="24" y="6" width="14" height="60" rx="3" fill="#f5b82e"/>
+                <rect x="27" y="15" width="8" height="3" rx="1" fill="#2b2116"/>
+                <rect x="44" y="14" width="14" height="52" rx="3" fill="#cd9d49"/>
+                <rect x="47" y="22" width="8" height="3" rx="1" fill="#2b2116"/>
+              </svg>
+              <div class="yr-stat-callout-copy">
+                <div class="yr-big-num yr-txt-orange">${b.uniqueBooks} ${b.uniqueBooks === 1 ? 'BOOK' : 'BOOKS'}</div>
+                <div class="yr-stat-desc">
+                  ${
+                    b.avgRating !== null
+                      ? `<strong>★ ${formatRatingNumber(b.avgRating)} avg rating</strong> · ${escapeHtml(b.criticBadge?.title || '')}`
+                      : `${b.totalListens} total listens (${b.relistens} re-listens)`
+                  }
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Band 4: Bottom Spotlight Card + Top Narrators & Series -->
+        <section class="yr-poster-bottom">
+          <div class="yr-poster-device-wrap">
+            <div class="yr-device-badge">${h.longestStreak > 0 ? `${h.longestStreak}d` : b.totalListens}</div>
+            <div class="yr-device-screen">
+              <div class="yr-device-kicker">${h.longestStreak > 0 ? 'LONGEST STREAK' : 'TOTAL LISTENS'}</div>
+              ${
+                b.longestBook
+                  ? `<div class="yr-device-line" data-item-id="${escapeHtml(b.longestBook.itemId)}" style="cursor:pointer;">🏆 Longest: <strong>${escapeHtml(b.longestBook.title)}</strong> (${formatDuration(b.longestBook.duration)})</div>`
+                  : `<div class="yr-device-line">Community total: <strong>${b.community?.totalListens || 0} listens</strong> (${b.community?.totalHours || 0}h)</div>`
+              }
+              ${
+                b.shortestBook
+                  ? `<div class="yr-device-line" data-item-id="${escapeHtml(b.shortestBook.itemId)}" style="cursor:pointer;">⚡ Shortest: <strong>${escapeHtml(b.shortestBook.title)}</strong> (${formatDuration(b.shortestBook.duration)})</div>`
+                  : `<div class="yr-device-line">Keep listening to unlock your Marathon &amp; Sprint books!</div>`
+              }
+            </div>
+            <div class="yr-device-base"></div>
+          </div>
+
+          <div class="yr-poster-bottom-right">
+            <div class="yr-poster-col-head">
+              <div>
+                <h3 class="yr-col-title yr-txt-purple" style="margin-bottom:2px;">TOP VOICES &amp; SERIES</h3>
+                <div class="muted" style="font-size:0.86rem;">Your most-listened narrators and series in ${data.year}</div>
+              </div>
+              <svg class="yr-illo yr-illo-sm" viewBox="0 0 64 46" fill="none" aria-hidden="true">
+                <path d="M32 6 L60 18 L32 30 L4 18 Z" fill="#8b6bd6"/>
+                <path d="M16 24 V35 C16 39, 48 39, 48 35 V24 L32 31 Z" fill="#6a4bb8"/>
+                <path d="M56 20 V36" stroke="#f5b82e" stroke-width="2.5" stroke-linecap="round"/>
+                <circle cx="56" cy="38" r="3" fill="#f5b82e"/>
+              </svg>
+            </div>
+            ${
+              narratorsAndSeries.length === 0
+                ? `<p class="muted" style="margin:8px 0 0;">Finish books with narrator &amp; series metadata to populate this section.</p>`
+                : `<ul class="yr-bullet-list yr-bullets-purple yr-bullet-two-col">
+                    ${narratorsAndSeries.map((line) => `<li>${line}</li>`).join('')}
+                  </ul>`
+            }
+          </div>
+        </section>
+
+        <!-- Poster Footer -->
+        <footer class="yr-poster-footer">
+          <div class="yr-dot-strip" aria-hidden="true">${dotsHtml(10)}</div>
+          <span class="muted" style="font-size:0.8rem;">ABS Companion · ${data.year} Year in Review</span>
+          <button type="button" class="btn btn-sm yr-open-details-btn">📊 View Full Details →</button>
+        </footer>
+      </article>
+    `;
+  };
 
   const habitsHtml = () => {
     const maxMonthHr = Math.max(1, ...(h.monthlyHours || [0]));
@@ -626,14 +881,23 @@ export function renderYearReviewView(root, { data, subView = 'habits', onChangeS
             <button type="button" id="yr-back-btn" class="btn btn-sm">← Stats</button>
             <h2 style="margin:0; font-size:1.3rem;">✨ ${data.year} Year in Review</h2>
           </div>
-          <div class="muted" style="margin-top:4px;">Switch between your personal listening habits and your books, ratings &amp; server highlights</div>
+          <div class="muted" style="margin-top:4px;">${
+            isPoster
+              ? 'Visual summary poster — click any book cover to inspect it, or open Details for full charts &amp; heatmaps'
+              : 'Detailed breakdown of your personal listening habits, heatmaps, books, ratings &amp; server highlights'
+          }</div>
         </div>
 
         <div class="sub-toolbar-group" style="flex-wrap:wrap; gap:8px;">
-          <div class="filter-pills">
-            <button type="button" class="pill ${subView === 'habits' ? 'active' : ''}" data-yr-view="habits">🎧 Listening Habits</button>
-            <button type="button" class="pill ${subView === 'books' ? 'active' : ''}" data-yr-view="books">📚 Books &amp; Server</button>
-          </div>
+          ${
+            isPoster
+              ? `<button type="button" class="btn btn-sm yr-open-details-btn">📊 Details</button>`
+              : `<button type="button" id="yr-poster-btn" class="btn btn-sm">🎨 Poster</button>
+                 <div class="filter-pills">
+                   <button type="button" class="pill ${subView === 'habits' ? 'active' : ''}" data-yr-view="habits">🎧 Listening Habits</button>
+                   <button type="button" class="pill ${subView === 'books' ? 'active' : ''}" data-yr-view="books">📚 Books &amp; Server</button>
+                 </div>`
+          }
           <select id="yr-year-select" class="select toolbar-select" style="min-width:104px;">
             ${(data.availableYears || [data.year])
               .map((y) => `<option value="${y}" ${Number(y) === Number(data.year) ? 'selected' : ''}>${y}</option>`)
@@ -644,11 +908,15 @@ export function renderYearReviewView(root, { data, subView = 'habits', onChangeS
         </div>
       </div>
 
-      ${subView === 'habits' ? habitsHtml() : booksHtml()}
+      ${isPoster ? posterHtml() : subView === 'habits' ? habitsHtml() : booksHtml()}
     </div>
   `;
 
   root.querySelector('#yr-back-btn')?.addEventListener('click', () => onBackToStats?.());
+  root.querySelector('#yr-poster-btn')?.addEventListener('click', () => onChangeSubView?.('poster'));
+  root.querySelectorAll('.yr-open-details-btn').forEach((btn) => {
+    btn.addEventListener('click', () => onChangeSubView?.('habits'));
+  });
   root.querySelectorAll('.pill[data-yr-view]').forEach((btn) => {
     btn.addEventListener('click', () => onChangeSubView?.(btn.dataset.yrView));
   });

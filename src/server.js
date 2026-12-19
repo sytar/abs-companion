@@ -464,6 +464,19 @@ export function createApp({
       const myListens = db.getItemListensForUser(req.session.userId, itemId);
       const allListens = db.getItemListensAllUsers(itemId);
 
+      // Pull per-book Audiobookshelf playback sessions when ABS API history is enabled
+      let absSessions = [];
+      const absApiPrefs = db.getUserAbsApiPrefs(req.session.userId);
+      if (absApiPrefs.absHistoryEnabled && typeof client.getListeningSessions === 'function') {
+        try {
+          const histToken = absApiPrefs.absApiToken || req.session.absToken;
+          const sessRes = await client.getListeningSessions(histToken, { page: 0, itemsPerPage: 100 });
+          absSessions = (sessRes.sessions || []).filter((s) => s.itemId === itemId);
+        } catch {
+          // Non-fatal: keep book details working even if ABS history endpoint is unavailable
+        }
+      }
+
       res.json({
         item,
         progress,
@@ -478,6 +491,7 @@ export function createApp({
         household,
         householdRatings,
         myListens,
+        absSessions,
         householdListens: allListens.map((l) => ({
           id: l.id,
           userId: l.user_id,
@@ -967,6 +981,73 @@ export function createApp({
     })
   );
 
+  // Audiobookshelf API listening history & stats (clearly tagged as source: 'audiobookshelf')
+  app.get(
+    '/api/abs/history',
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const prefs = db.getUserAbsApiPrefs(req.session.userId);
+      if (!prefs.absHistoryEnabled) {
+        return res.json({
+          enabled: false,
+          usingCustomToken: prefs.hasCustomAbsApiToken,
+          stats: null,
+          sessions: [],
+          totalSessions: 0,
+          page: 0,
+          numPages: 0
+        });
+      }
+
+      const client = getAbsClient();
+      const token = prefs.absApiToken || req.session.absToken;
+      const page = Math.max(0, Number(req.query.page || 0) || 0);
+      const itemsPerPage = Math.max(1, Math.min(100, Number(req.query.itemsPerPage || 50) || 50));
+
+      const [stats, sessData] = await Promise.all([
+        client.getListeningStats(token),
+        client.getListeningSessions(token, { page, itemsPerPage })
+      ]);
+
+      res.json({
+        enabled: true,
+        usingCustomToken: prefs.hasCustomAbsApiToken,
+        stats,
+        sessions: sessData.sessions || [],
+        totalSessions: sessData.total || 0,
+        page: sessData.page || 0,
+        numPages: sessData.numPages || 1
+      });
+    })
+  );
+
+  // Test Audiobookshelf API connection (using provided token, saved custom token, or login token)
+  app.post(
+    '/api/settings/test-abs-api',
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const prefs = db.getUserAbsApiPrefs(req.session.userId);
+      const overrideToken = typeof req.body?.absApiToken === 'string' ? req.body.absApiToken.trim() : '';
+      const token = overrideToken || prefs.absApiToken || req.session.absToken;
+      const usingCustomToken = Boolean(overrideToken || prefs.hasCustomAbsApiToken);
+
+      const client = getAbsClient();
+      const [stats, sessData] = await Promise.all([
+        client.getListeningStats(token),
+        client.getListeningSessions(token, { page: 0, itemsPerPage: 1 })
+      ]);
+
+      res.json({
+        ok: true,
+        usingCustomToken,
+        totalHours: Math.round((Number(stats.totalTime || 0) / 3600) * 10) / 10,
+        todayMinutes: Math.round(Number(stats.today || 0) / 60),
+        totalSessions: Number(sessData.total || 0),
+        activeDays: Object.keys(stats.days || {}).length
+      });
+    })
+  );
+
   // Settings & Tag Sync
   app.get(
     '/api/settings',
@@ -974,9 +1055,12 @@ export function createApp({
     asyncRoute(async (req, res) => {
       const userRow = db.getUser(req.session.userId);
       const effective = getEffectiveServerConfig();
+      const absApiPrefs = db.getUserAbsApiPrefs(req.session.userId);
       res.json({
         tagSyncMode: userRow?.tag_sync_mode || 'off',
         externalLinks: db.getUserExternalLinks(req.session.userId),
+        absHistoryEnabled: absApiPrefs.absHistoryEnabled,
+        hasCustomAbsApiToken: absApiPrefs.hasCustomAbsApiToken,
         canUpdateAbs: canUpdateAbsItems(req.session),
         absUrl: effective.absUrl,
         absPublicUrl: effective.absPublicUrl,
@@ -1032,7 +1116,7 @@ export function createApp({
     '/api/settings',
     requireAuth,
     asyncRoute(async (req, res) => {
-      const { tagSyncMode, externalLinks } = req.body || {};
+      const { tagSyncMode, externalLinks, absHistoryEnabled, absApiToken } = req.body || {};
       const result = {};
 
       if (tagSyncMode !== undefined) {
@@ -1061,6 +1145,18 @@ export function createApp({
       } else {
         result.externalLinks = db.getUserExternalLinks(req.session.userId);
       }
+
+      if (absHistoryEnabled !== undefined) {
+        db.updateUserAbsHistoryEnabled(req.session.userId, Boolean(absHistoryEnabled));
+      }
+
+      if (absApiToken !== undefined) {
+        db.updateUserAbsApiToken(req.session.userId, String(absApiToken || '').trim());
+      }
+
+      const absApiPrefs = db.getUserAbsApiPrefs(req.session.userId);
+      result.absHistoryEnabled = absApiPrefs.absHistoryEnabled;
+      result.hasCustomAbsApiToken = absApiPrefs.hasCustomAbsApiToken;
 
       res.json(result);
     })

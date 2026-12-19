@@ -108,6 +108,7 @@ export function openBookModal({ itemId, absPublicUrl = '', externalLinks = {}, o
       household,
       householdRatings,
       myListens,
+      absSessions = [],
       householdListens,
       absItemUrl
     } = data;
@@ -214,7 +215,8 @@ export function openBookModal({ itemId, absPublicUrl = '', externalLinks = {}, o
                   <div>
                     <div>
                       <strong>#${myListens.length - idx}</strong> &bull; Finished <strong>${formatDate(l.finished_at)}</strong>
-                      <span class="tag-chip" style="margin-left:6px;">${escapeHtml(l.source === 'abs_sync' ? 'Synced from ABS' : l.source === 'relisten' ? 'Re-listen' : 'Manual')}</span>
+                      <span class="source-badge source-badge-companion" style="margin-left:6px;">Companion</span>
+                      <span class="tag-chip" style="margin-left:4px;">${escapeHtml(l.source === 'abs_sync' ? 'Synced from ABS' : l.source === 'relisten' ? 'Re-listen' : 'Manual')}</span>
                     </div>
                     ${l.notes ? `<div class="muted" style="margin-top:4px;">${escapeHtml(l.notes)}</div>` : ''}
                   </div>
@@ -233,6 +235,33 @@ export function openBookModal({ itemId, absPublicUrl = '', externalLinks = {}, o
           </label>
           <button type="submit" class="btn btn-sm btn-primary">+ Log Listen</button>
         </form>
+
+        ${
+          absSessions.length > 0
+            ? `
+          <div style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border);">
+            <div style="display:flex; align-items:center; gap:8px; margin-bottom:8px;">
+              <strong style="font-size:0.9rem;">Audiobookshelf Playback Sessions (${absSessions.length})</strong>
+              <span class="source-badge source-badge-abs">Audiobookshelf</span>
+            </div>
+            ${absSessions
+              .slice(0, 12)
+              .map(
+                (s) => `
+              <div class="listen-item">
+                <div>
+                  <div>
+                    <strong>${formatDate(s.updatedAt || s.startedAt)}</strong>
+                    &bull; 🎧 <strong>${formatDuration(s.timeListening)}</strong> listened
+                    <span class="tag-chip" style="margin-left:6px;">${escapeHtml(s.deviceLabel || s.clientName || 'Audiobookshelf')}</span>
+                  </div>
+                </div>
+              </div>`
+              )
+              .join('')}
+          </div>`
+            : ''
+        }
       </div>
 
       <div class="modal-section">

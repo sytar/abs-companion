@@ -55,7 +55,9 @@ const state = {
     sortBeforeAuto: null
   },
   activityScope: 'all',
+  activitySource: 'all', // all | companion | audiobookshelf
   activityEvents: [],
+  absHistory: null,
   statsScope: 'me',
   statsYear: 'all',
   statsData: null,
@@ -564,8 +566,12 @@ async function loadActivity() {
   const root = document.getElementById('view-root');
   if (root) root.innerHTML = `<div class="boot-loader" style="min-height:280px;"><div class="spinner"></div></div>`;
   try {
-    const data = await apiFetch(`/api/activity?scope=${encodeURIComponent(state.activityScope)}&limit=80`);
+    const [data, absHist] = await Promise.all([
+      apiFetch(`/api/activity?scope=${encodeURIComponent(state.activityScope)}&limit=80`),
+      apiFetch('/api/abs/history?itemsPerPage=60').catch(() => null)
+    ]);
     state.activityEvents = data.events || [];
+    state.absHistory = absHist;
   } catch (err) {
     showToast(err.message, 'error');
   }
@@ -576,9 +582,14 @@ async function loadStats() {
   const root = document.getElementById('view-root');
   if (root) root.innerHTML = `<div class="boot-loader" style="min-height:280px;"><div class="spinner"></div></div>`;
   try {
-    state.statsData = await apiFetch(
-      `/api/stats?scope=${encodeURIComponent(state.statsScope)}&year=${encodeURIComponent(state.statsYear)}`
-    );
+    const [statsData, absHist] = await Promise.all([
+      apiFetch(
+        `/api/stats?scope=${encodeURIComponent(state.statsScope)}&year=${encodeURIComponent(state.statsYear)}`
+      ),
+      apiFetch('/api/abs/history?itemsPerPage=20').catch(() => null)
+    ]);
+    state.statsData = statsData;
+    state.absHistory = absHist;
   } catch (err) {
     showToast(err.message, 'error');
   }
@@ -1289,25 +1300,76 @@ function paintLibraryContent() {
   container.appendChild(grid);
 }
 
+function formatClockCompact(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  return h > 0 ? `${h}:${pad(m)}:${pad(r)}` : `${m}:${pad(r)}`;
+}
+
 function renderActivityView(root) {
+  const companionItems = (state.activityEvents || []).map((e) => ({
+    ...e,
+    origin: 'companion',
+    event_at: Number(e.event_at || 0)
+  }));
+
+  const absSessions =
+    state.absHistory?.enabled && Array.isArray(state.absHistory.sessions)
+      ? state.absHistory.sessions.map((s) => ({
+          origin: 'audiobookshelf',
+          kind: 'abs_session',
+          item_id: s.itemId,
+          title: s.title,
+          author: s.author,
+          username: state.user?.username || 'You',
+          event_at: Number(s.updatedAt || s.startedAt || 0),
+          timeListening: s.timeListening,
+          startTime: s.startTime,
+          currentTime: s.currentTime,
+          duration: s.duration,
+          deviceLabel: s.deviceLabel || s.clientName || 'Audiobookshelf'
+        }))
+      : [];
+
+  const merged = [
+    ...(state.activitySource === 'audiobookshelf' ? [] : companionItems),
+    ...(state.activitySource === 'companion' ? [] : absSessions)
+  ].sort((a, b) => (b.event_at || 0) - (a.event_at || 0));
+
   root.innerHTML = `
     <div class="page-pad">
       <div class="section-header-bar">
         <div>
           <h2 style="margin:0; font-size:1.25rem;">Listen Log &amp; Reviews</h2>
-          <div class="muted">Recent ratings, written notes, and completed listens across Audiobookshelf</div>
+          <div class="muted">Compare Companion ratings/finishes alongside live Audiobookshelf playback sessions</div>
         </div>
-        <div class="filter-pills">
-          <button type="button" class="pill ${state.activityScope === 'all' ? 'active' : ''}" data-scope="all">Everyone</button>
-          <button type="button" class="pill ${state.activityScope === 'me' ? 'active' : ''}" data-scope="me">Just Me</button>
+        <div class="sub-toolbar-group" style="flex-wrap:wrap; gap:8px;">
+          <div class="filter-pills">
+            <button type="button" class="pill ${state.activitySource === 'all' ? 'active' : ''}" data-source="all">All Sources</button>
+            <button type="button" class="pill ${state.activitySource === 'companion' ? 'active' : ''}" data-source="companion">Companion (${companionItems.length})</button>
+            <button type="button" class="pill ${state.activitySource === 'audiobookshelf' ? 'active' : ''}" data-source="audiobookshelf">Audiobookshelf (${absSessions.length})</button>
+          </div>
+          <div class="filter-pills">
+            <button type="button" class="pill ${state.activityScope === 'all' ? 'active' : ''}" data-scope="all">Everyone</button>
+            <button type="button" class="pill ${state.activityScope === 'me' ? 'active' : ''}" data-scope="me">Just Me</button>
+          </div>
         </div>
       </div>
 
       ${
-        state.activityEvents.length === 0
-          ? `<div class="empty-state">No ratings or completed listens logged yet. Rate a book or mark one finished from the Library tab!</div>`
+        state.absHistory && state.absHistory.enabled === false
+          ? `<div class="muted" style="margin-bottom:10px; font-size:0.84rem;">Audiobookshelf listening history is turned off in <strong>Settings → Audiobookshelf API Connection</strong>.</div>`
+          : ''
+      }
+
+      ${
+        merged.length === 0
+          ? `<div class="empty-state">No activity found for the selected source/filter yet.</div>`
           : `<div class="activity-list">
-              ${state.activityEvents
+              ${merged
                 .map(
                   (e) => `
                 <div class="activity-card" data-item-id="${escapeHtml(e.item_id)}">
@@ -1319,19 +1381,30 @@ function renderActivityView(root) {
                         ${
                           e.kind === 'rating'
                             ? `rated <strong>${escapeHtml(e.title || e.item_id)}</strong>`
-                            : `finished <strong>${escapeHtml(e.title || e.item_id)}</strong>`
+                            : e.kind === 'abs_session'
+                              ? `listened to <strong>${escapeHtml(e.title || e.item_id)}</strong>`
+                              : `finished <strong>${escapeHtml(e.title || e.item_id)}</strong>`
                         }
                         ${e.author ? `<span class="muted">by ${escapeHtml(e.author)}</span>` : ''}
                       </div>
                       <span class="muted">${formatDate(e.event_at)}</span>
                     </div>
-                    <div style="margin-top:4px; display:flex; align-items:center; gap:8px;">
+                    <div style="margin-top:5px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                      ${
+                        e.origin === 'audiobookshelf'
+                          ? `<span class="source-badge source-badge-abs">Audiobookshelf</span>`
+                          : `<span class="source-badge source-badge-companion">Companion</span>`
+                      }
                       ${
                         e.kind === 'rating' && e.rating !== null
                           ? `<span style="color:var(--gold); font-weight:700;">★ ${formatRatingNumber(e.rating)} / 5.0</span>`
                           : e.kind === 'listen'
                             ? `<span style="color:var(--green-bright); font-weight:600;">✓ Completed (${formatDuration(e.duration)})</span>`
-                            : ''
+                            : e.kind === 'abs_session'
+                              ? `<span style="color:var(--text); font-weight:600;">🎧 ${formatDuration(e.timeListening)} listened</span>
+                                 <span class="muted">${formatClockCompact(e.startTime)} → ${formatClockCompact(e.currentTime)}</span>
+                                 <span class="tag-chip">${escapeHtml(e.deviceLabel)}</span>`
+                              : ''
                       }
                       ${e.is_private ? `<span class="tag-chip">Private note</span>` : ''}
                     </div>
@@ -1344,6 +1417,13 @@ function renderActivityView(root) {
       }
     </div>
   `;
+
+  root.querySelectorAll('.pill[data-source]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.activitySource = btn.dataset.source;
+      renderActivityView(root);
+    });
+  });
 
   root.querySelectorAll('.pill[data-scope]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -1392,6 +1472,11 @@ function renderStatsView(root) {
         </div>
       </div>
 
+      <div style="display:flex; align-items:center; gap:8px; margin-bottom:8px;">
+        <span class="source-badge source-badge-companion">Companion</span>
+        <span class="muted" style="font-size:0.84rem;">Finished-book &amp; rating totals tracked in ABS Companion</span>
+      </div>
+
       <div class="kpi-grid">
         <div class="kpi-card">
           <div class="kpi-label">Books Finished</div>
@@ -1414,6 +1499,62 @@ function renderStatsView(root) {
           <div class="kpi-value">${s.totals.ratedCount}</div>
         </div>
       </div>
+
+      ${
+        state.absHistory?.enabled && state.absHistory?.stats
+          ? (() => {
+              const ah = state.absHistory.stats;
+              const absHours = Math.round((Number(ah.totalTime || 0) / 3600) * 10) / 10;
+              const todayMin = Math.round(Number(ah.today || 0) / 60);
+              const activeDays = Object.keys(ah.days || {}).length;
+              const dayOrder = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+              const maxDay = Math.max(1, ...dayOrder.map((d) => Number(ah.dayOfWeek?.[d] || 0)));
+              return `
+        <div class="panel-card" style="margin-bottom:16px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+            <div style="display:flex; align-items:center; gap:8px;">
+              <h3 style="margin:0;">Audiobookshelf Listening Stats</h3>
+              <span class="source-badge source-badge-abs">Audiobookshelf API</span>
+            </div>
+            <span class="muted" style="font-size:0.82rem;">Pulled live from your ABS account (all apps &amp; devices)</span>
+          </div>
+          <div class="kpi-grid" style="margin-bottom:14px;">
+            <div class="kpi-card">
+              <div class="kpi-label">ABS Total Hours</div>
+              <div class="kpi-value">${absHours}h</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Listened Today</div>
+              <div class="kpi-value">${todayMin}m</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Active Days</div>
+              <div class="kpi-value">${activeDays}</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">ABS Sessions</div>
+              <div class="kpi-value">${state.absHistory.totalSessions || 0}</div>
+            </div>
+          </div>
+          <div class="bar-chart">
+            ${dayOrder
+              .map((day) => {
+                const sec = Number(ah.dayOfWeek?.[day] || 0);
+                const hrs = Math.round((sec / 3600) * 10) / 10;
+                const pct = Math.round((sec / maxDay) * 100);
+                return `
+              <div class="bar-row">
+                <span class="bar-label">${day.slice(0, 3)}</span>
+                <div class="bar-track"><div class="bar-fill" style="width:${pct}%; background:var(--green);"></div></div>
+                <span class="bar-val">${hrs}h</span>
+              </div>`;
+              })
+              .join('')}
+          </div>
+        </div>`;
+            })()
+          : ''
+      }
 
       <div class="stats-two-col">
         <div class="panel-card">
@@ -1636,6 +1777,45 @@ function renderSettingsView(root) {
             </button>
           </div>
           <div id="backfill-result" class="muted" style="margin-top:10px;"></div>
+        </div>
+
+        <div class="panel-card">
+          <h3>Audiobookshelf API Connection</h3>
+          <p class="muted" style="margin-top:0;">
+            Pull your listening sessions and listening stats directly from Audiobookshelf so you can view both
+            <strong>Companion</strong> and <strong>Audiobookshelf</strong> history side-by-side (clearly labeled by source).
+          </p>
+
+          <label class="checkbox-label" style="margin-bottom:12px;">
+            <input type="checkbox" id="abs-history-enabled-chk" ${s.absHistoryEnabled !== false ? 'checked' : ''} />
+            Enable Audiobookshelf listening history &amp; stats pull
+          </label>
+
+          <div class="form-group">
+            <label for="abs-api-token-input">
+              Audiobookshelf API Token <span class="muted">(optional — leave blank to use your signed-in session token)</span>
+            </label>
+            <input
+              id="abs-api-token-input"
+              class="input"
+              type="password"
+              placeholder="${s.hasCustomAbsApiToken ? 'Custom API token saved (enter new token to replace)' : 'Paste ABS API Key from ABS Settings → Users (optional)'}"
+            />
+            <div class="muted" style="margin-top:5px; font-size:0.8rem;">
+              Currently using: <strong>${s.hasCustomAbsApiToken ? 'Saved custom ABS API token' : 'Active ABS login session token'}</strong>
+            </div>
+          </div>
+
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+            <button type="button" id="save-abs-api-btn" class="btn btn-primary btn-sm">Save API Settings</button>
+            <button type="button" id="test-abs-api-btn" class="btn btn-sm">Test ABS API</button>
+            ${
+              s.hasCustomAbsApiToken
+                ? `<button type="button" id="clear-abs-api-token-btn" class="btn btn-sm btn-danger">Clear Custom Token</button>`
+                : ''
+            }
+          </div>
+          <div id="abs-api-status" class="muted" style="margin-top:8px; font-size:0.84rem;"></div>
         </div>
 
         <div class="panel-card">
@@ -1986,6 +2166,68 @@ function renderSettingsView(root) {
       await loadSettings();
     } catch (err) {
       showToast(`Import failed: ${err.message}`, 'error');
+    }
+  });
+
+  // Audiobookshelf API Connection handlers
+  const absApiStatus = root.querySelector('#abs-api-status');
+  const absHistChk = root.querySelector('#abs-history-enabled-chk');
+  const absTokenInput = root.querySelector('#abs-api-token-input');
+
+  root.querySelector('#save-abs-api-btn')?.addEventListener('click', async () => {
+    const body = { absHistoryEnabled: Boolean(absHistChk?.checked) };
+    const enteredToken = absTokenInput?.value.trim() || '';
+    if (enteredToken) body.absApiToken = enteredToken;
+    try {
+      const resp = await apiFetch('/api/settings', { method: 'PATCH', body });
+      state.settingsData.absHistoryEnabled = resp.absHistoryEnabled;
+      state.settingsData.hasCustomAbsApiToken = resp.hasCustomAbsApiToken;
+      showToast('Audiobookshelf API settings saved', 'success');
+      renderSettingsView(root);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  root.querySelector('#clear-abs-api-token-btn')?.addEventListener('click', async () => {
+    try {
+      const resp = await apiFetch('/api/settings', {
+        method: 'PATCH',
+        body: { absApiToken: '' }
+      });
+      state.settingsData.hasCustomAbsApiToken = resp.hasCustomAbsApiToken;
+      showToast('Cleared custom ABS API token (using login session token)', 'info');
+      renderSettingsView(root);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  root.querySelector('#test-abs-api-btn')?.addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    btn.textContent = 'Testing…';
+    if (absApiStatus) absApiStatus.textContent = '';
+    try {
+      const enteredToken = absTokenInput?.value.trim() || '';
+      const resp = await apiFetch('/api/settings/test-abs-api', {
+        method: 'POST',
+        body: enteredToken ? { absApiToken: enteredToken } : {}
+      });
+      if (absApiStatus) {
+        absApiStatus.style.color = 'var(--green-bright)';
+        absApiStatus.textContent = `✓ Connected (${resp.usingCustomToken ? 'custom API token' : 'session token'}): ${resp.totalSessions} sessions, ${resp.totalHours}h total, ${resp.todayMinutes}m today across ${resp.activeDays} active day(s).`;
+      }
+      showToast('Audiobookshelf API connection verified!', 'success');
+    } catch (err) {
+      if (absApiStatus) {
+        absApiStatus.style.color = 'var(--red)';
+        absApiStatus.textContent = `✗ ${err.message}`;
+      }
+      showToast(err.message, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Test ABS API';
     }
   });
 }

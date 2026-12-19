@@ -75,12 +75,18 @@ export function createDatabase(dataDir) {
     );
   `);
 
-  // Safe schema migration for existing databases created before external_links_json existed
+  // Safe schema migrations for existing databases
   const userCols = db.prepare(`PRAGMA table_info(users)`).all();
   if (!userCols.some((c) => c.name === 'external_links_json')) {
     db.exec(
       `ALTER TABLE users ADD COLUMN external_links_json TEXT NOT NULL DEFAULT '{"abs":true,"audible":true,"goodreads":true}'`
     );
+  }
+  if (!userCols.some((c) => c.name === 'abs_history_enabled')) {
+    db.exec(`ALTER TABLE users ADD COLUMN abs_history_enabled INTEGER NOT NULL DEFAULT 1`);
+  }
+  if (!userCols.some((c) => c.name === 'abs_api_token')) {
+    db.exec(`ALTER TABLE users ADD COLUMN abs_api_token TEXT NOT NULL DEFAULT ''`);
   }
 
   const stmts = {
@@ -96,6 +102,8 @@ export function createDatabase(dataDir) {
     listUsers: db.prepare(`SELECT id, username, user_type, tag_sync_mode, external_links_json, updated_at FROM users ORDER BY username COLLATE NOCASE`),
     updateUserTagSync: db.prepare(`UPDATE users SET tag_sync_mode = ?, updated_at = ? WHERE id = ?`),
     updateUserExternalLinks: db.prepare(`UPDATE users SET external_links_json = ?, updated_at = ? WHERE id = ?`),
+    updateUserAbsHistoryEnabled: db.prepare(`UPDATE users SET abs_history_enabled = ?, updated_at = ? WHERE id = ?`),
+    updateUserAbsApiToken: db.prepare(`UPDATE users SET abs_api_token = ?, updated_at = ? WHERE id = ?`),
 
     getAppSetting: db.prepare(`SELECT value FROM app_settings WHERE key = ?`),
     setAppSetting: db.prepare(`
@@ -790,6 +798,26 @@ export function createDatabase(dataDir) {
       const id = `shared:${slug}`;
       stmts.upsertUser.run(id, clean, 'shared', Date.now());
       return stmts.getUser.get(id);
+    },
+
+    getUserAbsApiPrefs(userId) {
+      const row = stmts.getUser.get(String(userId));
+      const token = String(row?.abs_api_token || '').trim();
+      return {
+        absHistoryEnabled: row ? Boolean(row.abs_history_enabled) : true,
+        absApiToken: token,
+        hasCustomAbsApiToken: Boolean(token)
+      };
+    },
+
+    updateUserAbsHistoryEnabled(userId, enabled) {
+      stmts.updateUserAbsHistoryEnabled.run(enabled ? 1 : 0, Date.now(), String(userId));
+      return this.getUserAbsApiPrefs(userId);
+    },
+
+    updateUserAbsApiToken(userId, token) {
+      stmts.updateUserAbsApiToken.run(String(token || '').trim(), Date.now(), String(userId));
+      return this.getUserAbsApiPrefs(userId);
     }
   };
 }

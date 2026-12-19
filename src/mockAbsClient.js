@@ -455,6 +455,74 @@ export function createMockAbsClient() {
           'Accept-Ranges': 'bytes'
         }
       });
+    },
+
+    async getListeningStats(token) {
+      getUserByToken(token);
+      const todayKey = new Date().toISOString().slice(0, 10);
+      return {
+        totalTime: 54000,
+        today: 2400,
+        days: { [todayKey]: 2400 },
+        dayOfWeek: {
+          Monday: 7200,
+          Tuesday: 5400,
+          Wednesday: 9000,
+          Thursday: 6300,
+          Friday: 10800,
+          Saturday: 8100,
+          Sunday: 7200
+        },
+        topItems: [
+          { itemId: 'li_hailmary', title: 'Project Hail Mary', author: 'Andy Weir', timeListening: 32000 },
+          { itemId: 'li_dune', title: 'Dune', author: 'Frank Herbert', timeListening: 22000 }
+        ],
+        recentSessions: []
+      };
+    },
+
+    async getListeningSessions(token, { page = 0, itemsPerPage = 50 } = {}) {
+      getUserByToken(token);
+      const now = Date.now();
+      const sessions = [
+        {
+          sessionId: 'abs_sess_1',
+          itemId: 'li_hailmary',
+          title: 'Project Hail Mary',
+          author: 'Andy Weir',
+          duration: 58200,
+          timeListening: 2400,
+          startTime: 12000,
+          currentTime: 14400,
+          startedAt: now - 3600 * 1000,
+          updatedAt: now - 1200 * 1000,
+          clientName: 'Abs Android',
+          deviceLabel: 'Abs Android · Android',
+          source: 'audiobookshelf'
+        },
+        {
+          sessionId: 'abs_sess_2',
+          itemId: 'li_dune',
+          title: 'Dune',
+          author: 'Frank Herbert',
+          duration: 75600,
+          timeListening: 1800,
+          startTime: 3600,
+          currentTime: 5400,
+          startedAt: now - 24 * 3600 * 1000,
+          updatedAt: now - 23.5 * 3600 * 1000,
+          clientName: 'ABS Companion Web',
+          deviceLabel: 'ABS Companion Web',
+          source: 'audiobookshelf'
+        }
+      ];
+      return {
+        total: sessions.length,
+        numPages: 1,
+        page,
+        itemsPerPage,
+        sessions
+      };
     }
   };
 }

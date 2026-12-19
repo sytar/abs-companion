@@ -2112,3 +2112,27 @@ body.driving-mode-open {
 .driving-sec-btn:active:not(:disabled) {
   background: var(--surface-3);
 }
+
+/* Source origin badges (Companion vs Audiobookshelf API) */
+.source-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.source-badge-companion {
+  background: var(--gold-dim);
+  color: var(--gold);
+  border: 1px solid rgba(245, 184, 46, 0.35);
+}
+
+.source-badge-abs {
+  background: var(--green-dim);
+  color: var(--green-bright);
+  border: 1px solid rgba(88, 194, 114, 0.38);
+}

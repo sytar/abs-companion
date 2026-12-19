@@ -399,6 +399,69 @@ export function createAbsClient(baseUrl) {
         res = await rawFetch(`${rootWithoutSubpath}${cleanPath}`, opts);
       }
       return res;
+    },
+
+    async getListeningStats(token) {
+      const data = await request('/api/me/listening-stats', { token });
+      const itemsObj = data?.items && typeof data.items === 'object' ? data.items : {};
+      const topItems = Object.values(itemsObj)
+        .map((entry) => ({
+          itemId: entry.id || '',
+          title: entry.mediaMetadata?.title || 'Untitled',
+          author: entry.mediaMetadata?.authorName || '',
+          timeListening: Number(entry.timeListening || 0)
+        }))
+        .sort((a, b) => b.timeListening - a.timeListening);
+
+      return {
+        totalTime: Number(data?.totalTime || 0),
+        today: Number(data?.today || 0),
+        days: data?.days && typeof data.days === 'object' ? data.days : {},
+        dayOfWeek: data?.dayOfWeek && typeof data.dayOfWeek === 'object' ? data.dayOfWeek : {},
+        topItems,
+        recentSessions: Array.isArray(data?.recentSessions) ? data.recentSessions : []
+      };
+    },
+
+    async getListeningSessions(token, { page = 0, itemsPerPage = 50 } = {}) {
+      const safePage = Math.max(0, Number(page) || 0);
+      const safeLimit = Math.max(1, Math.min(100, Number(itemsPerPage) || 50));
+      const data = await request(
+        `/api/me/listening-sessions?itemsPerPage=${safeLimit}&page=${safePage}`,
+        { token }
+      );
+      const rawSessions = Array.isArray(data?.sessions) ? data.sessions : [];
+      const sessions = rawSessions.map((s) => {
+        const dev = s.deviceInfo || {};
+        const clientName =
+          dev.clientName || dev.deviceName || s.mediaPlayer || 'Audiobookshelf';
+        const deviceParts = [dev.clientName, dev.osName || dev.browserName]
+          .filter(Boolean)
+          .filter((v, i, arr) => arr.indexOf(v) === i);
+        return {
+          sessionId: s.id || '',
+          itemId: s.libraryItemId || '',
+          title: s.displayTitle || s.mediaMetadata?.title || 'Untitled',
+          author: s.displayAuthor || s.mediaMetadata?.authorName || '',
+          duration: Number(s.duration || 0),
+          timeListening: Number(s.timeListening || 0),
+          startTime: Number(s.startTime || 0),
+          currentTime: Number(s.currentTime || 0),
+          startedAt: Number(s.startedAt || s.updatedAt || 0),
+          updatedAt: Number(s.updatedAt || s.startedAt || 0),
+          clientName,
+          deviceLabel: deviceParts.join(' · ') || clientName,
+          source: 'audiobookshelf'
+        };
+      });
+
+      return {
+        total: Number(data?.total ?? sessions.length),
+        numPages: Number(data?.numPages ?? 1),
+        page: Number(data?.page ?? safePage),
+        itemsPerPage: Number(data?.itemsPerPage ?? safeLimit),
+        sessions
+      };
     }
   };
 }

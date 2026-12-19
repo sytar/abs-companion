@@ -379,6 +379,35 @@ test('end-to-end multi-user companion API workflow', async () => {
     assert.equal(mobileMe.status, 200);
     const mobileMeJson = await mobileMe.json();
     assert.equal(mobileMeJson.user.username, 'alice');
+
+    // 13. Audiobookshelf API listening history, test endpoint, and settings toggle/token
+    const absHist = await alice('/api/abs/history');
+    assert.equal(absHist.status, 200);
+    assert.equal(absHist.data.enabled, true);
+    assert.ok(absHist.data.sessions.length >= 1);
+    assert.equal(absHist.data.sessions[0].source, 'audiobookshelf');
+
+    const testAbsApi = await alice('/api/settings/test-abs-api', { method: 'POST', body: {} });
+    assert.equal(testAbsApi.status, 200);
+    assert.equal(testAbsApi.data.ok, true);
+    assert.ok(testAbsApi.data.totalSessions >= 1);
+
+    const bookWithAbsSessions = await alice('/api/items/li_hailmary');
+    assert.equal(bookWithAbsSessions.status, 200);
+    assert.ok(Array.isArray(bookWithAbsSessions.data.absSessions));
+    assert.ok(bookWithAbsSessions.data.absSessions.length >= 1);
+
+    const disableHist = await alice('/api/settings', {
+      method: 'PATCH',
+      body: { absHistoryEnabled: false }
+    });
+    assert.equal(disableHist.status, 200);
+    assert.equal(disableHist.data.absHistoryEnabled, false);
+
+    const absHistDisabled = await alice('/api/abs/history');
+    assert.equal(absHistDisabled.status, 200);
+    assert.equal(absHistDisabled.data.enabled, false);
+    assert.equal(absHistDisabled.data.sessions.length, 0);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     db.close();

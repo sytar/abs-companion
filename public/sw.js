@@ -12,7 +12,8 @@ const SHELL_ASSETS = [
   '/js/bookModal.js',
   '/js/externalLinks.js',
   '/js/player.js',
-  '/js/stars.js'
+  '/js/stars.js',
+  '/js/yearReview.js'
 ];
 
 self.addEventListener('install', (event) => {

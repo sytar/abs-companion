@@ -408,6 +408,16 @@ test('end-to-end multi-user companion API workflow', async () => {
     assert.equal(absHistDisabled.status, 200);
     assert.equal(absHistDisabled.data.enabled, false);
     assert.equal(absHistDisabled.data.sessions.length, 0);
+
+    // Re-enable ABS history and verify Year in Review endpoint
+    await alice('/api/settings', { method: 'PATCH', body: { absHistoryEnabled: true } });
+    const yir = await alice(`/api/year-in-review?year=${new Date().getFullYear()}`);
+    assert.equal(yir.status, 200);
+    assert.equal(yir.data.hasAbsData, true);
+    assert.ok(yir.data.habits);
+    assert.ok(yir.data.books);
+    assert.ok(Array.isArray(yir.data.books.hallOfFame));
+    assert.ok(Array.isArray(yir.data.habits.monthlyHours));
   } finally {
     await new Promise((resolve) => server.close(resolve));
     db.close();

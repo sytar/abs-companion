@@ -19,6 +19,7 @@ import {
   subscribePlayer,
   stopPlayer
 } from './player.js';
+import { renderYearReviewView } from './yearReview.js';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -61,6 +62,9 @@ const state = {
   statsScope: 'me',
   statsYear: 'all',
   statsData: null,
+  yearReviewYear: new Date().getFullYear(),
+  yearReviewSubView: 'habits', // habits | books
+  yearReviewData: null,
   settingsData: null
 };
 
@@ -596,6 +600,20 @@ async function loadStats() {
   if (state.view === 'stats') renderActiveView();
 }
 
+async function loadYearReview(year = state.yearReviewYear) {
+  state.yearReviewYear = Number(year) || new Date().getFullYear();
+  state.view = 'year_review';
+  updateNavActive();
+  const root = document.getElementById('view-root');
+  if (root) root.innerHTML = `<div class="boot-loader" style="min-height:280px;"><div class="spinner"></div><p>Building ${state.yearReviewYear} Year in Review…</p></div>`;
+  try {
+    state.yearReviewData = await apiFetch(`/api/year-in-review?year=${encodeURIComponent(state.yearReviewYear)}`);
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+  if (state.view === 'year_review') renderActiveView();
+}
+
 async function loadSettings() {
   const root = document.getElementById('view-root');
   if (root) root.innerHTML = `<div class="boot-loader" style="min-height:280px;"><div class="spinner"></div></div>`;
@@ -616,7 +634,19 @@ function renderActiveView() {
   if (state.view === 'library') renderLibraryView(root);
   else if (state.view === 'activity') renderActivityView(root);
   else if (state.view === 'stats') renderStatsView(root);
-  else if (state.view === 'settings') renderSettingsView(root);
+  else if (state.view === 'year_review') {
+    renderYearReviewView(root, {
+      data: state.yearReviewData,
+      subView: state.yearReviewSubView,
+      onChangeSubView: (v) => {
+        state.yearReviewSubView = v;
+        renderActiveView();
+      },
+      onChangeYear: (yr) => loadYearReview(yr),
+      onBackToStats: () => switchView('stats'),
+      onOpenBook: (itemId) => openBookDetails(itemId, () => loadYearReview(state.yearReviewYear))
+    });
+  } else if (state.view === 'settings') renderSettingsView(root);
 }
 
 function getFilteredItems(items = state.items) {
@@ -1425,6 +1455,11 @@ function renderActivityView(root) {
     });
   });
 
+  root.querySelector('#open-year-review-btn')?.addEventListener('click', () => {
+    const yr = state.statsYear !== 'all' ? Number(state.statsYear) : new Date().getFullYear();
+    loadYearReview(yr);
+  });
+
   root.querySelectorAll('.pill[data-scope]').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.activityScope = btn.dataset.scope;
@@ -1456,7 +1491,8 @@ function renderStatsView(root) {
           <h2 style="margin:0; font-size:1.25rem;">Listening &amp; Rating Stats</h2>
           <div class="muted">Track your finished books, hours listened, re-listens, and top-rated favorites</div>
         </div>
-        <div class="sub-toolbar-group">
+        <div class="sub-toolbar-group" style="flex-wrap:wrap; gap:8px;">
+          <button type="button" id="open-year-review-btn" class="btn btn-sm btn-primary">✨ Year in Review</button>
           <div class="filter-pills">
             <button type="button" class="pill ${state.statsScope === 'me' ? 'active' : ''}" data-scope="me">My Stats</button>
             <button type="button" class="pill ${state.statsScope === 'household' ? 'active' : ''}" data-scope="household">Everyone</button>
@@ -1653,6 +1689,11 @@ function renderStatsView(root) {
       </div>
     </div>
   `;
+
+  root.querySelector('#open-year-review-btn')?.addEventListener('click', () => {
+    const yr = state.statsYear !== 'all' ? Number(state.statsYear) : new Date().getFullYear();
+    loadYearReview(yr);
+  });
 
   root.querySelectorAll('.pill[data-scope]').forEach((btn) => {
     btn.addEventListener('click', () => {

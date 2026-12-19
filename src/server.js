@@ -981,6 +981,369 @@ export function createApp({
     })
   );
 
+  // Year in Review (combines Companion books/ratings/community + ABS API listening habits)
+  app.get(
+    '/api/year-in-review',
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const currentYear = new Date().getFullYear();
+      const targetYear = Math.max(2000, Math.min(2100, Number(req.query.year) || currentYear));
+      const yearStr = String(targetYear);
+
+      const userId = req.session.userId;
+      const allUserListens = db.getAllUserListens(userId);
+      const allUserRatings = db.getAllUserRatings(userId);
+      const bookCacheMap = new Map(db.getAllBookCache().map((b) => [b.item_id, b]));
+      const communityStats = db.getStats({ scope: 'household', userId, year: yearStr });
+
+      // Collect available years from Companion listens/ratings + ABS days
+      const yearsSet = new Set([currentYear, targetYear]);
+      for (const l of allUserListens) {
+        if (l.finished_at) yearsSet.add(new Date(l.finished_at).getFullYear());
+      }
+      for (const r of allUserRatings) {
+        if (r.updated_at) yearsSet.add(new Date(r.updated_at).getFullYear());
+      }
+
+      // Pull Audiobookshelf API stats & sessions when enabled
+      const absPrefs = db.getUserAbsApiPrefs(userId);
+      let hasAbsData = false;
+      let absStats = null;
+      let absSessions = [];
+
+      if (absPrefs.absHistoryEnabled) {
+        try {
+          const client = getAbsClient();
+          const token = absPrefs.absApiToken || req.session.absToken;
+          absStats = await client.getListeningStats(token);
+          hasAbsData = true;
+          for (const dateKey of Object.keys(absStats.days || {})) {
+            const y = Number(dateKey.slice(0, 4));
+            if (Number.isFinite(y) && y >= 2000) yearsSet.add(y);
+          }
+
+          // Paginate up to 5 pages (500 sessions) to cover a full year of playback sessions
+          for (let page = 0; page < 5; page += 1) {
+            const batch = await client.getListeningSessions(token, { page, itemsPerPage: 100 });
+            const list = batch.sessions || [];
+            if (list.length === 0) break;
+            absSessions = absSessions.concat(list);
+            const oldest = list[list.length - 1];
+            const oldestYear = oldest?.startedAt ? new Date(oldest.startedAt).getFullYear() : targetYear;
+            if (oldestYear < targetYear || page + 1 >= (batch.numPages || 1)) break;
+          }
+        } catch {
+          hasAbsData = false;
+        }
+      }
+
+      // --- 1. HABITS VIEW (from ABS API daily totals & sessions for targetYear) ---
+      const heatmap = {};
+      const monthlyHoursSec = new Array(12).fill(0);
+      const dayOfWeekSec = {
+        Monday: 0,
+        Tuesday: 0,
+        Wednesday: 0,
+        Thursday: 0,
+        Friday: 0,
+        Saturday: 0,
+        Sunday: 0
+      };
+      const weekdayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+      let totalAbsSec = 0;
+      let biggestDay = null;
+
+      if (absStats?.days) {
+        for (const [dateKey, rawSec] of Object.entries(absStats.days)) {
+          if (!dateKey.startsWith(`${yearStr}-`)) continue;
+          const sec = Math.max(0, Number(rawSec || 0));
+          if (sec <= 0) continue;
+          heatmap[dateKey] = sec;
+          totalAbsSec += sec;
+
+          const monthIdx = Number(dateKey.slice(5, 7)) - 1;
+          if (monthIdx >= 0 && monthIdx < 12) monthlyHoursSec[monthIdx] += sec;
+
+          const d = new Date(`${dateKey}T12:00:00Z`);
+          if (!Number.isNaN(d.getTime())) {
+            const dayName = weekdayNames[d.getUTCDay()];
+            dayOfWeekSec[dayName] += sec;
+          }
+
+          if (!biggestDay || sec > biggestDay.seconds) {
+            biggestDay = {
+              date: dateKey,
+              seconds: sec,
+              hours: Math.round((sec / 3600) * 10) / 10,
+              minutes: Math.round(sec / 60)
+            };
+          }
+        }
+      }
+
+      // Compute longest consecutive listening streak in targetYear
+      const activeDateKeys = Object.keys(heatmap).sort();
+      let longestStreak = 0;
+      let curStreak = 0;
+      let prevDayNum = null;
+      for (const dk of activeDateKeys) {
+        const dayNum = Math.floor(Date.parse(`${dk}T00:00:00Z`) / 86400000);
+        if (prevDayNum !== null && dayNum === prevDayNum + 1) {
+          curStreak += 1;
+        } else {
+          curStreak = 1;
+        }
+        if (curStreak > longestStreak) longestStreak = curStreak;
+        prevDayNum = dayNum;
+      }
+
+      // Filter ABS sessions to targetYear for time-of-day & device breakdown
+      const yearSessions = absSessions.filter((s) => {
+        const ts = s.startedAt || s.updatedAt;
+        return ts && new Date(ts).getFullYear() === targetYear;
+      });
+
+      const timeOfDay = { morning: 0, afternoon: 0, evening: 0, night: 0 };
+      const deviceMap = new Map();
+      for (const s of yearSessions) {
+        const sec = Math.max(0, Number(s.timeListening || 0));
+        const hr = new Date(s.startedAt || s.updatedAt).getHours();
+        if (hr >= 5 && hr < 12) timeOfDay.morning += sec;
+        else if (hr >= 12 && hr < 17) timeOfDay.afternoon += sec;
+        else if (hr >= 17 && hr < 22) timeOfDay.evening += sec;
+        else timeOfDay.night += sec;
+
+        const dev = s.clientName || 'Audiobookshelf';
+        const cur = deviceMap.get(dev) || { name: dev, seconds: 0, sessions: 0 };
+        cur.seconds += sec;
+        cur.sessions += 1;
+        deviceMap.set(dev, cur);
+      }
+
+      const devices = Array.from(deviceMap.values())
+        .map((d) => ({
+          name: d.name,
+          hours: Math.round((d.seconds / 3600) * 10) / 10,
+          sessions: d.sessions
+        }))
+        .sort((a, b) => b.hours - a.hours || b.sessions - a.sessions);
+
+      const todEntries = Object.entries(timeOfDay).sort((a, b) => b[1] - a[1]);
+      const topTodKey = todEntries[0]?.[1] > 0 ? todEntries[0][0] : null;
+      const personalityMap = {
+        morning: { title: 'Early Bird Listener', desc: 'You log most of your listening hours in the morning.' },
+        afternoon: { title: 'Midday Multitasker', desc: 'Afternoons are your prime audiobook hours.' },
+        evening: { title: 'Evening Unwinder', desc: 'You love settling into a story in the evening.' },
+        night: { title: 'Night Owl Listener', desc: 'Late-night chapters are where you do your best listening.' }
+      };
+      const listenerPersonality = topTodKey
+        ? personalityMap[topTodKey]
+        : { title: 'Steady Listener', desc: 'Your listening is balanced across the day.' };
+
+      const favoriteDayEntry = Object.entries(dayOfWeekSec).sort((a, b) => b[1] - a[1])[0];
+      const favoriteDay = favoriteDayEntry && favoriteDayEntry[1] > 0 ? favoriteDayEntry[0] : null;
+
+      // --- 2. BOOKS & SERVER VIEW (from Companion listens, ratings & book_cache for targetYear) ---
+      const yearListens = allUserListens.filter(
+        (l) => l.finished_at && new Date(l.finished_at).getFullYear() === targetYear
+      );
+      const yearRatings = allUserRatings.filter(
+        (r) => r.rating !== null && r.updated_at && new Date(r.updated_at).getFullYear() === targetYear
+      );
+
+      const monthlyFinishes = new Array(12).fill(0);
+      const uniqueBookIds = new Set();
+      const listenCountByBook = new Map();
+      const authorMap = new Map();
+      const narratorMap = new Map();
+      const seriesMap = new Map();
+
+      let totalBookDurationSec = 0;
+      let longestBook = null;
+      let shortestBook = null;
+
+      for (const l of yearListens) {
+        const m = new Date(l.finished_at).getMonth();
+        if (m >= 0 && m < 12) monthlyFinishes[m] += 1;
+
+        const book = bookCacheMap.get(l.item_id);
+        const dur = Number(l.duration_sec || book?.duration || 0);
+        totalBookDurationSec += dur;
+        uniqueBookIds.add(l.item_id);
+        listenCountByBook.set(l.item_id, (listenCountByBook.get(l.item_id) || 0) + 1);
+
+        const title = book?.title || l.item_id;
+        const author = book?.author || 'Unknown Author';
+        const narrator = book?.narrator || '';
+        const seriesRaw = book?.series || '';
+
+        if (dur > 0) {
+          if (!longestBook || dur > longestBook.duration) {
+            longestBook = { itemId: l.item_id, title, author, duration: dur };
+          }
+          if (!shortestBook || dur < shortestBook.duration) {
+            shortestBook = { itemId: l.item_id, title, author, duration: dur };
+          }
+        }
+
+        // Aggregate authors
+        for (const aName of author.split(/,\s*/).map((x) => x.trim()).filter(Boolean)) {
+          const cur = authorMap.get(aName) || { name: aName, books: 0, seconds: 0 };
+          cur.books += 1;
+          cur.seconds += dur;
+          authorMap.set(aName, cur);
+        }
+
+        // Aggregate narrators
+        if (narrator) {
+          for (const nName of narrator.split(/,\s*/).map((x) => x.trim()).filter(Boolean)) {
+            const cur = narratorMap.get(nName) || { name: nName, books: 0, seconds: 0 };
+            cur.books += 1;
+            cur.seconds += dur;
+            narratorMap.set(nName, cur);
+          }
+        }
+
+        // Aggregate series (strip "#1" sequence suffix)
+        if (seriesRaw) {
+          for (const part of seriesRaw.split(/,\s*/).map((x) => x.trim()).filter(Boolean)) {
+            const baseSeries = part.replace(/\s+#[^#]+$/, '').trim();
+            if (!baseSeries) continue;
+            const cur = seriesMap.get(baseSeries) || { name: baseSeries, books: 0, seconds: 0 };
+            cur.books += 1;
+            cur.seconds += dur;
+            seriesMap.set(baseSeries, cur);
+          }
+        }
+      }
+
+      const mapToRanked = (map, limit = 6) =>
+        Array.from(map.values())
+          .map((x) => ({
+            name: x.name,
+            books: x.books,
+            hours: Math.round((x.seconds / 3600) * 10) / 10
+          }))
+          .sort((a, b) => b.books - a.books || b.hours - a.hours)
+          .slice(0, limit);
+
+      const avgRating =
+        yearRatings.length > 0
+          ? Math.round((yearRatings.reduce((sum, r) => sum + Number(r.rating), 0) / yearRatings.length) * 100) / 100
+          : null;
+
+      const criticBadge =
+        avgRating === null
+          ? { title: 'Fresh Critic', desc: 'Rate books to unlock your critic profile.' }
+          : avgRating >= 4.4
+            ? { title: '5-Star Enthusiast', desc: 'You pick winners and love giving high marks.' }
+            : avgRating >= 3.7
+              ? { title: 'Balanced Reviewer', desc: 'Generous when earned, honest when it misses.' }
+              : { title: 'Discerning Critic', desc: 'High standards — a 5-star from you really means something.' };
+
+      const ratingBins = [];
+      for (let star = 5.0; star >= 0.5; star -= 0.5) {
+        const count = yearRatings.filter((r) => Math.abs(Number(r.rating) - star) < 0.01).length;
+        ratingBins.push({ star, count });
+      }
+
+      const hallOfFame = [...yearRatings]
+        .sort((a, b) => Number(b.rating) - Number(a.rating) || Number(b.updated_at || 0) - Number(a.updated_at || 0))
+        .slice(0, 8)
+        .map((r) => {
+          const b = bookCacheMap.get(r.item_id);
+          return {
+            itemId: r.item_id,
+            title: b?.title || r.item_id,
+            author: b?.author || '',
+            rating: Number(r.rating),
+            review: r.is_private ? '' : (r.review || '').slice(0, 180)
+          };
+        });
+
+      const mostRelistened = Array.from(listenCountByBook.entries())
+        .filter(([, count]) => count > 1)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 5)
+        .map(([itemId, count]) => {
+          const b = bookCacheMap.get(itemId);
+          return { itemId, title: b?.title || itemId, author: b?.author || '', count };
+        });
+
+      const peakMonthIdx = monthlyFinishes.reduce(
+        (best, val, idx) => (val > monthlyFinishes[best] ? idx : best),
+        0
+      );
+      const peakHoursMonthIdx = monthlyHoursSec.reduce(
+        (best, val, idx) => (val > monthlyHoursSec[best] ? idx : best),
+        0
+      );
+
+      const effectiveHours = totalAbsSec > 0 ? totalAbsSec / 3600 : totalBookDurationSec / 3600;
+
+      res.json({
+        year: targetYear,
+        username: req.session.username,
+        availableYears: Array.from(yearsSet).sort((a, b) => b - a),
+        hasAbsData,
+        habits: {
+          totalHours: Math.round(totalAbsSec / 360) / 10,
+          totalDaysEquivalent: Math.round((effectiveHours / 24) * 10) / 10,
+          activeDays: activeDateKeys.length,
+          longestStreak,
+          biggestDay,
+          favoriteDay,
+          listenerPersonality,
+          sessionsCount: yearSessions.length,
+          peakHoursMonth: monthlyHoursSec[peakHoursMonthIdx] > 0 ? peakHoursMonthIdx : null,
+          monthlyHours: monthlyHoursSec.map((s) => Math.round((s / 3600) * 10) / 10),
+          dayOfWeek: Object.fromEntries(
+            Object.entries(dayOfWeekSec).map(([k, v]) => [k, Math.round((v / 3600) * 10) / 10])
+          ),
+          timeOfDay: {
+            morning: Math.round((timeOfDay.morning / 3600) * 10) / 10,
+            afternoon: Math.round((timeOfDay.afternoon / 3600) * 10) / 10,
+            evening: Math.round((timeOfDay.evening / 3600) * 10) / 10,
+            night: Math.round((timeOfDay.night / 3600) * 10) / 10
+          },
+          devices,
+          heatmap
+        },
+        books: {
+          totalListens: yearListens.length,
+          uniqueBooks: uniqueBookIds.size,
+          relistens: Math.max(0, yearListens.length - uniqueBookIds.size),
+          totalBookHours: Math.round((totalBookDurationSec / 3600) * 10) / 10,
+          avgBookHours:
+            yearListens.length > 0
+              ? Math.round((totalBookDurationSec / yearListens.length / 3600) * 10) / 10
+              : 0,
+          peakMonth: monthlyFinishes[peakMonthIdx] > 0 ? peakMonthIdx : null,
+          monthlyFinishes,
+          longestBook,
+          shortestBook,
+          avgRating,
+          ratedCount: yearRatings.length,
+          criticBadge,
+          ratingDistribution: ratingBins,
+          hallOfFame,
+          topAuthors: mapToRanked(authorMap),
+          topNarrators: mapToRanked(narratorMap),
+          topSeries: mapToRanked(seriesMap),
+          mostRelistened,
+          community: {
+            totalListens: communityStats.totals.totalListens,
+            totalHours: communityStats.totals.totalHours,
+            avgRating: communityStats.totals.avgRating,
+            topRated: (communityStats.topRated || []).slice(0, 6),
+            members: (communityStats.members || []).slice(0, 8)
+          }
+        }
+      });
+    })
+  );
+
   // Audiobookshelf API listening history & stats (clearly tagged as source: 'audiobookshelf')
   app.get(
     '/api/abs/history',

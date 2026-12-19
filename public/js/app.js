@@ -477,9 +477,14 @@ function renderShell() {
         }
       </aside>
 
-      <main id="view-root" class="abs-content"></main>
+      <div class="abs-content">
+        <div id="yr-banner-root"></div>
+        <main id="view-root"></main>
+      </div>
     </div>
   `;
+
+  renderYearReviewBanner();
 
   appRoot.querySelector('#brand-home-btn').addEventListener('click', () => {
     state.selectedGroup = null;
@@ -604,6 +609,7 @@ async function loadYearReview(year = state.yearReviewYear) {
   state.yearReviewYear = Number(year) || new Date().getFullYear();
   state.view = 'year_review';
   updateNavActive();
+  renderYearReviewBanner();
   const root = document.getElementById('view-root');
   if (root) root.innerHTML = `<div class="boot-loader" style="min-height:280px;"><div class="spinner"></div><p>Building ${state.yearReviewYear} Year in Review…</p></div>`;
   try {
@@ -628,7 +634,63 @@ async function loadSettings() {
   if (state.view === 'settings') renderActiveView();
 }
 
+function getSeasonalYearReviewTarget(now = new Date()) {
+  const month = now.getMonth(); // 0 = Jan, 11 = Dec
+  const day = now.getDate();
+  if (month === 11 && day >= 16) return now.getFullYear();
+  if (month === 0) return now.getFullYear() - 1;
+  return null;
+}
+
+function getYearReviewBannerDismissKey(year) {
+  return `abs_companion_yr_banner_dismissed_${year}`;
+}
+
+function renderYearReviewBanner() {
+  const host = document.getElementById('yr-banner-root');
+  if (!host) return;
+  const targetYear = getSeasonalYearReviewTarget();
+  if (!targetYear || state.view === 'year_review') {
+    host.innerHTML = '';
+    return;
+  }
+  try {
+    if (localStorage.getItem(getYearReviewBannerDismissKey(targetYear)) === '1') {
+      host.innerHTML = '';
+      return;
+    }
+  } catch {}
+
+  host.innerHTML = `
+    <div class="yr-seasonal-banner" role="region" aria-label="${targetYear} Year in Review announcement">
+      <div class="yr-seasonal-banner-text">
+        <span class="yr-seasonal-sparkle" aria-hidden="true">✨</span>
+        <div>
+          <strong>Your ${targetYear} Year in Review is ready!</strong>
+          <span class="muted">Explore your listening habits, top authors &amp; narrators, 5-star hall of fame, and more.</span>
+        </div>
+      </div>
+      <div class="yr-seasonal-banner-actions">
+        <button type="button" id="yr-banner-open-btn" class="btn btn-sm btn-primary">View ${targetYear} Review</button>
+        <button type="button" id="yr-banner-dismiss-btn" class="btn btn-sm btn-ghost" aria-label="Dismiss Year in Review banner">Dismiss</button>
+      </div>
+    </div>
+  `;
+
+  host.querySelector('#yr-banner-open-btn')?.addEventListener('click', () => {
+    loadYearReview(targetYear);
+  });
+
+  host.querySelector('#yr-banner-dismiss-btn')?.addEventListener('click', () => {
+    try {
+      localStorage.setItem(getYearReviewBannerDismissKey(targetYear), '1');
+    } catch {}
+    host.innerHTML = '';
+  });
+}
+
 function renderActiveView() {
+  renderYearReviewBanner();
   const root = document.getElementById('view-root');
   if (!root) return;
   if (state.view === 'library') renderLibraryView(root);

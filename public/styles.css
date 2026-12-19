@@ -2381,3 +2381,51 @@ body.driving-mode-open {
     grid-column: 1 / -1;
   }
 }
+
+/* Seasonal Year in Review Announcement Banner (Dec 16 – Jan 31) */
+.yr-seasonal-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+  padding: 11px 18px;
+  background: linear-gradient(95deg, rgba(205, 157, 73, 0.2) 0%, rgba(43, 37, 30, 0.96) 55%, rgba(75, 158, 95, 0.16) 100%);
+  border-bottom: 1px solid rgba(245, 184, 46, 0.38);
+}
+
+.yr-seasonal-banner-text {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.yr-seasonal-banner-text strong {
+  color: var(--gold);
+  margin-right: 6px;
+}
+
+.yr-seasonal-sparkle {
+  font-size: 1.25rem;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.yr-seasonal-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 560px) {
+  .yr-seasonal-banner {
+    padding: 10px 12px;
+  }
+  .yr-seasonal-banner-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}

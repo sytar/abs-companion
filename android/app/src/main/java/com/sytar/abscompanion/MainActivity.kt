@@ -650,7 +650,7 @@ private fun AbsCompanionRoot(
                     reconnecting = reconnecting,
                     pendingSyncCount = pendingSyncCount,
                     downloadedCount = downloadedIds.size,
-                    versionName = "1.0.6",
+                    versionName = "1.0.7",
                     onBack = { settingsOpen = false },
                     onForceSync = {
                         scope.launch {
@@ -809,45 +809,65 @@ private fun AbsCompanionRoot(
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = AbsGold, modifier = Modifier.size(22.dp))
-                        Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                                tint = AbsGold,
+                                modifier = Modifier.size(18.dp)
+                            )
                             Text(
                                 "Your $seasonalReviewYear Year in Review is ready!",
                                 color = AbsGold,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Text(
-                                "See your listening habits, top books & highlights.",
+                                "Habits, top books & highlights",
                                 color = AbsTextMuted,
-                                fontSize = 11.sp
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
-                        }
-                        Button(
-                            onClick = {
-                                yearReviewYear = seasonalReviewYear
-                                yearReviewOpen = true
-                            },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = AbsGold, contentColor = Color(0xFF18140E)),
-                            modifier = Modifier.height(32.dp)
-                        ) {
-                            Text("View", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
-                        TextButton(
-                            onClick = {
-                                store.dismissYearReviewBanner(seasonalReviewYear)
-                                yearBannerDismissed = true
-                            },
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                            modifier = Modifier.height(32.dp)
-                        ) {
-                            Text("Dismiss", color = AbsTextMuted, fontSize = 11.sp)
+                            TextButton(
+                                onClick = {
+                                    store.dismissYearReviewBanner(seasonalReviewYear)
+                                    yearBannerDismissed = true
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier.height(30.dp)
+                            ) {
+                                Text("Dismiss", color = AbsTextMuted, fontSize = 12.sp)
+                            }
+                            Button(
+                                onClick = {
+                                    yearReviewYear = seasonalReviewYear
+                                    yearReviewOpen = true
+                                },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = AbsGold, contentColor = Color(0xFF18140E)),
+                                modifier = Modifier.height(30.dp)
+                            ) {
+                                Text("View", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }

@@ -17,8 +17,8 @@ android {
         applicationId = "com.sytar.abscompanion"
         minSdk = 26
         targetSdk = 35
-        versionCode = System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull() ?: 6
-        versionName = System.getenv("ANDROID_VERSION_NAME") ?: "1.0.6"
+        versionCode = System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull() ?: 7
+        versionName = System.getenv("ANDROID_VERSION_NAME") ?: "1.0.7"
     }
 
     signingConfigs {

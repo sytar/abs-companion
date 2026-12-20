@@ -147,6 +147,11 @@ class CompanionApi(
         return json.decodeFromString(text)
     }
 
+    suspend fun yearInReview(year: Int): YearReviewResponse {
+        val text = executeJson("/api/year-in-review?year=$year")
+        return json.decodeFromString(text)
+    }
+
     suspend fun saveRating(itemId: String, rating: Double?, review: String?, isPrivate: Boolean) {
         val body = buildJsonObject {
             if (rating == null) put("rating", kotlinx.serialization.json.JsonNull) else put("rating", rating)

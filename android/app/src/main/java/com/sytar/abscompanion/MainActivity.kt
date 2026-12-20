@@ -29,6 +29,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
@@ -62,6 +63,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -69,6 +71,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -98,6 +101,7 @@ import com.sytar.abscompanion.ui.BookDetailScreen
 import com.sytar.abscompanion.ui.DrivingModeScreen
 import com.sytar.abscompanion.ui.ExpandedPlayerSheet
 import com.sytar.abscompanion.ui.SettingsScreen
+import com.sytar.abscompanion.ui.YearReviewScreen
 import com.sytar.abscompanion.ui.formatClock
 import com.sytar.abscompanion.ui.theme.AbsBg
 import com.sytar.abscompanion.ui.theme.AbsBgDark
@@ -110,6 +114,7 @@ import com.sytar.abscompanion.ui.theme.AbsText
 import com.sytar.abscompanion.ui.theme.AbsTextMuted
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.Calendar
 import java.util.UUID
 
 class MainActivity : ComponentActivity() {
@@ -190,6 +195,21 @@ private fun AbsCompanionRoot(
     var drivingMode by remember { mutableStateOf(false) }
     var expandedPlayerOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
+    var yearReviewOpen by remember { mutableStateOf(false) }
+    val seasonalReviewYear = remember {
+        val cal = Calendar.getInstance()
+        val m = cal.get(Calendar.MONTH)
+        val d = cal.get(Calendar.DAY_OF_MONTH)
+        when {
+            m == Calendar.DECEMBER && d >= 16 -> cal.get(Calendar.YEAR)
+            m == Calendar.JANUARY -> cal.get(Calendar.YEAR) - 1
+            else -> null
+        }
+    }
+    var yearReviewYear by remember { mutableIntStateOf(seasonalReviewYear ?: Calendar.getInstance().get(Calendar.YEAR)) }
+    var yearBannerDismissed by remember(seasonalReviewYear) {
+        mutableStateOf(seasonalReviewYear == null || store.isYearReviewBannerDismissed(seasonalReviewYear))
+    }
     var pendingSyncCount by remember { mutableStateOf(store.loadPendingQueue().size) }
 
     fun selectFilterTab(tab: String) {
@@ -473,11 +493,23 @@ private fun AbsCompanionRoot(
                         }
                         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                             DropdownMenuItem(
+                                text = { Text("Year in Review") },
+                                leadingIcon = { Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = AbsGold) },
+                                onClick = {
+                                    menuExpanded = false
+                                    yearReviewYear = seasonalReviewYear ?: Calendar.getInstance().get(Calendar.YEAR)
+                                    yearReviewOpen = true
+                                    settingsOpen = false
+                                    selectedBook = null
+                                }
+                            )
+                            DropdownMenuItem(
                                 text = { Text("Settings") },
                                 leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
                                 onClick = {
                                     menuExpanded = false
                                     settingsOpen = true
+                                    yearReviewOpen = false
                                     selectedBook = null
                                 }
                             )
@@ -618,7 +650,7 @@ private fun AbsCompanionRoot(
                     reconnecting = reconnecting,
                     pendingSyncCount = pendingSyncCount,
                     downloadedCount = downloadedIds.size,
-                    versionName = "1.0.5",
+                    versionName = "1.0.6",
                     onBack = { settingsOpen = false },
                     onForceSync = {
                         scope.launch {
@@ -746,8 +778,80 @@ private fun AbsCompanionRoot(
                     }
                 )
             }
+        } else if (yearReviewOpen) {
+            Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                YearReviewScreen(
+                    initialYear = yearReviewYear,
+                    api = api,
+                    onBack = { yearReviewOpen = false },
+                    onOpenBook = { itemId ->
+                        val found = books.firstOrNull { it.id == itemId }
+                            ?: BookItemDto(id = itemId, title = "Loading…")
+                        selectedBook = found
+                        selectedBookDetail = null
+                        scope.launch {
+                            val detail = runCatching { api.bookDetail(itemId) }.getOrNull()
+                            if (detail != null) {
+                                selectedBook = detail.item
+                                selectedBookDetail = detail
+                            }
+                        }
+                    }
+                )
+            }
         } else {
             Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            if (seasonalReviewYear != null && !yearBannerDismissed) {
+                Surface(
+                    color = Color(0xFF332B1D),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = AbsGold, modifier = Modifier.size(22.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Your $seasonalReviewYear Year in Review is ready!",
+                                color = AbsGold,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                "See your listening habits, top books & highlights.",
+                                color = AbsTextMuted,
+                                fontSize = 11.sp
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                yearReviewYear = seasonalReviewYear
+                                yearReviewOpen = true
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = AbsGold, contentColor = Color(0xFF18140E)),
+                            modifier = Modifier.height(32.dp)
+                        ) {
+                            Text("View", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                        TextButton(
+                            onClick = {
+                                store.dismissYearReviewBanner(seasonalReviewYear)
+                                yearBannerDismissed = true
+                            },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                            modifier = Modifier.height(32.dp)
+                        ) {
+                            Text("Dismiss", color = AbsTextMuted, fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
             if (searchOpen) {
                 OutlinedTextField(
                     value = searchQuery,

@@ -331,11 +331,11 @@ export function renderYearReviewView(root, { data, subView = 'poster', onChangeS
       const midBooks = showcase.slice(2, 10);
       heroMosaicInner = `
         <div class="yr-mosaic-grid">
-          <div class="yr-mosaic-side">${coverTile(leftHero, 'yr-mosaic-hero')}</div>
+          <div class="yr-mosaic-side yr-mosaic-left">${coverTile(leftHero, 'yr-mosaic-hero')}</div>
           <div class="yr-mosaic-center">
             ${midBooks.map((it) => coverTile(it)).join('')}
           </div>
-          <div class="yr-mosaic-side">${coverTile(rightHero, 'yr-mosaic-hero')}</div>
+          <div class="yr-mosaic-side yr-mosaic-right">${coverTile(rightHero, 'yr-mosaic-hero')}</div>
         </div>
       `;
     } else {
@@ -874,37 +874,37 @@ export function renderYearReviewView(root, { data, subView = 'poster', onChangeS
   };
 
   root.innerHTML = `
-    <div class="page-pad">
-      <div class="section-header-bar">
-        <div>
-          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+    <div class="page-pad yr-page-wrap">
+      <div class="section-header-bar yr-header-bar">
+        <div class="yr-header-title-block">
+          <div class="yr-header-title-row">
             <button type="button" id="yr-back-btn" class="btn btn-sm">← Stats</button>
-            <h2 style="margin:0; font-size:1.3rem;">✨ ${data.year} Year in Review</h2>
+            <h2 class="yr-header-h2">✨ ${data.year} Year in Review</h2>
           </div>
-          <div class="muted" style="margin-top:4px;">${
+          <div class="muted yr-header-subtitle">${
             isPoster
               ? 'Visual summary poster — click any book cover to inspect it, or open Details for full charts &amp; heatmaps'
               : 'Detailed breakdown of your personal listening habits, heatmaps, books, ratings &amp; server highlights'
           }</div>
         </div>
 
-        <div class="sub-toolbar-group" style="flex-wrap:wrap; gap:8px;">
+        <div class="sub-toolbar-group yr-header-actions">
           ${
             isPoster
               ? `<button type="button" class="btn btn-sm yr-open-details-btn">📊 Details</button>`
               : `<button type="button" id="yr-poster-btn" class="btn btn-sm">🎨 Poster</button>
-                 <div class="filter-pills">
-                   <button type="button" class="pill ${subView === 'habits' ? 'active' : ''}" data-yr-view="habits">🎧 Listening Habits</button>
+                 <div class="filter-pills yr-detail-pills">
+                   <button type="button" class="pill ${subView === 'habits' ? 'active' : ''}" data-yr-view="habits">🎧 Habits</button>
                    <button type="button" class="pill ${subView === 'books' ? 'active' : ''}" data-yr-view="books">📚 Books &amp; Server</button>
                  </div>`
           }
-          <select id="yr-year-select" class="select toolbar-select" style="min-width:104px;">
+          <select id="yr-year-select" class="select toolbar-select yr-year-select">
             ${(data.availableYears || [data.year])
               .map((y) => `<option value="${y}" ${Number(y) === Number(data.year) ? 'selected' : ''}>${y}</option>`)
               .join('')}
           </select>
-          <button type="button" id="yr-story-btn" class="btn btn-sm btn-primary">▶ Play Story</button>
-          <button type="button" id="yr-png-btn" class="btn btn-sm">📷 Save PNG</button>
+          <button type="button" id="yr-story-btn" class="btn btn-sm btn-primary">▶ Story</button>
+          <button type="button" id="yr-png-btn" class="btn btn-sm">📷 PNG</button>
         </div>
       </div>
 

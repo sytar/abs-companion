@@ -63,6 +63,14 @@ class OfflineStore(context: Context) {
         return loadPendingQueue().any { it.kind == "progress" && it.itemId == itemId }
     }
 
+    fun isYearReviewBannerDismissed(year: Int): Boolean {
+        return prefs.getBoolean("yr_banner_dismissed_$year", false)
+    }
+
+    fun dismissYearReviewBanner(year: Int) {
+        prefs.edit().putBoolean("yr_banner_dismissed_$year", true).apply()
+    }
+
     fun clearSession() {
         prefs.edit()
             .remove("session_token")

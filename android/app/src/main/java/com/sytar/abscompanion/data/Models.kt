@@ -216,3 +216,126 @@ data class RecoveryBookmark(
     val chapterTitle: String = "",
     val savedAtMs: Long = System.currentTimeMillis()
 )
+
+@Serializable
+data class YearReviewPersonalityDto(
+    val title: String = "Steady Listener",
+    val desc: String = ""
+)
+
+@Serializable
+data class YearReviewBiggestDayDto(
+    val date: String = "",
+    val hours: Double = 0.0
+)
+
+@Serializable
+data class YearReviewTimeOfDayDto(
+    val morning: Double = 0.0,
+    val afternoon: Double = 0.0,
+    val evening: Double = 0.0,
+    val night: Double = 0.0
+)
+
+@Serializable
+data class YearReviewDeviceDto(
+    val name: String = "",
+    val hours: Double = 0.0,
+    val sessions: Int = 0
+)
+
+@Serializable
+data class YearReviewHabitsDto(
+    val totalHours: Double = 0.0,
+    val totalDaysEquivalent: Double = 0.0,
+    val activeDays: Int = 0,
+    val longestStreak: Int = 0,
+    val biggestDay: YearReviewBiggestDayDto? = null,
+    val favoriteDay: String? = null,
+    val listenerPersonality: YearReviewPersonalityDto = YearReviewPersonalityDto(),
+    val sessionsCount: Int = 0,
+    val peakHoursMonth: Int? = null,
+    val monthlyHours: List<Double> = emptyList(),
+    val dayOfWeek: Map<String, Double> = emptyMap(),
+    val timeOfDay: YearReviewTimeOfDayDto = YearReviewTimeOfDayDto(),
+    val devices: List<YearReviewDeviceDto> = emptyList()
+)
+
+@Serializable
+data class YearReviewBookRefDto(
+    val itemId: String = "",
+    val title: String = "",
+    val author: String = "",
+    val duration: Double = 0.0
+)
+
+@Serializable
+data class YearReviewHallOfFameDto(
+    val itemId: String = "",
+    val title: String = "",
+    val author: String = "",
+    val rating: Double = 0.0,
+    val review: String = ""
+)
+
+@Serializable
+data class YearReviewCoverDto(
+    val itemId: String = "",
+    val title: String = "",
+    val author: String = "",
+    val rating: Double? = null
+)
+
+@Serializable
+data class YearReviewRankedDto(
+    val name: String = "",
+    val books: Int = 0,
+    val hours: Double = 0.0
+)
+
+@Serializable
+data class YearReviewRatingBinDto(
+    val star: Double = 0.0,
+    val count: Int = 0
+)
+
+@Serializable
+data class YearReviewCommunityDto(
+    val totalListens: Int = 0,
+    val totalHours: Double = 0.0,
+    val avgRating: Double? = null
+)
+
+@Serializable
+data class YearReviewBooksDto(
+    val totalListens: Int = 0,
+    val uniqueBooks: Int = 0,
+    val relistens: Int = 0,
+    val totalBookHours: Double = 0.0,
+    val avgBookHours: Double = 0.0,
+    val peakMonth: Int? = null,
+    val monthlyFinishes: List<Int> = emptyList(),
+    val longestBook: YearReviewBookRefDto? = null,
+    val shortestBook: YearReviewBookRefDto? = null,
+    val avgRating: Double? = null,
+    val ratedCount: Int = 0,
+    val criticBadge: YearReviewPersonalityDto = YearReviewPersonalityDto(),
+    val ratingDistribution: List<YearReviewRatingBinDto> = emptyList(),
+    val hallOfFame: List<YearReviewHallOfFameDto> = emptyList(),
+    val showcaseCovers: List<YearReviewCoverDto> = emptyList(),
+    val recentFinishedCovers: List<YearReviewCoverDto> = emptyList(),
+    val topAuthors: List<YearReviewRankedDto> = emptyList(),
+    val topNarrators: List<YearReviewRankedDto> = emptyList(),
+    val topSeries: List<YearReviewRankedDto> = emptyList(),
+    val community: YearReviewCommunityDto = YearReviewCommunityDto()
+)
+
+@Serializable
+data class YearReviewResponse(
+    val year: Int = 2026,
+    val username: String = "",
+    val availableYears: List<Int> = emptyList(),
+    val hasAbsData: Boolean = false,
+    val habits: YearReviewHabitsDto = YearReviewHabitsDto(),
+    val books: YearReviewBooksDto = YearReviewBooksDto()
+)

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'abs-companion-shell-v4';
+const CACHE_NAME = 'abs-companion-shell-v5';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
